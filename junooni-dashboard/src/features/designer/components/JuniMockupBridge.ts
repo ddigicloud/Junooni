@@ -703,3 +703,142 @@ export async function generateJuniCanvasLayout(opts: {
     return null
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 8: Print-ready artwork per area  ← APPEND THIS TO JuniMockupBridge.ts
+//
+// What the manufacturer gets today is the creator's ORIGINAL uploaded PNG, and
+// only for one area. That is wrong on both counts:
+//   - if the creator stretched the design (non-uniform scale) or rotated it, the
+//     original file no longer describes what has to be printed;
+//   - every area the creator designed needs its own file.
+//
+// generateJuniPrintArtwork() rasterises ONE area's design at its FINAL layout —
+// the same DesignElement geometry the mockup and the canvas layout were built
+// from — onto a transparent canvas at print resolution. Stretch, rotation and
+// opacity are baked in. No mockup, no garment, no margins: just the artwork as
+// it will be printed, plus its physical size in inches.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const PRINT_DPI    = 300
+const MAX_PRINT_PX = 6000
+
+export interface JuniPrintArtwork {
+  area:        string
+  base64:      string
+  widthInch:   number
+  heightInch:  number
+  pixelWidth:  number
+  pixelHeight: number
+  rotation:    number
+}
+
+export async function generateJuniPrintArtwork(opts: {
+  blankData:     any
+  technologyId:  string
+  area:          string
+  designBase64:  string
+  designLayout?: DesignLayout      // from the canvas editor — the creator's final state
+}): Promise<JuniPrintArtwork | null> {
+  const { blankData, technologyId, area, designBase64, designLayout } = opts
+  if (!designBase64 || designBase64.length < 100) return null
+
+  const tech = blankData?.printT?.find((t: any) =>
+    t.id === technologyId || t.technologyName === technologyId
+  ) ?? blankData?.printT?.[0]
+  if (!tech) { console.warn(`[JuniPrintArtwork] no tech for ${area}`); return null }
+
+  const custArea = getCustArea(tech, area)
+  if (!custArea) { console.warn(`[JuniPrintArtwork] no custArea for ${area}`); return null }
+
+  const canvasConfig  = buildCanvasConfig(custArea)
+  const printableArea = buildPrintableArea(custArea, canvasConfig)
+
+  // Exact same pipeline the mockup used: optimize → crop transparent pixels →
+  // apply the creator's layout (or centre it, if they never touched the editor).
+  const el = await buildDesignElementFromBase64(designBase64, printableArea, designLayout)
+
+  const elW = el.width  * (el.scaleX || 1)
+  const elH = el.height * (el.scaleY || 1)
+  if (elW <= 0 || elH <= 0) return null
+
+  // Canvas px → real inches. Same conversion as calculateJuniPricing().
+  const avgPPI = (
+    (printableArea.width  / canvasConfig.realWorldWidth) +
+    (printableArea.height / canvasConfig.realWorldHeight)
+  ) / 2
+  const widthInch  = elW / avgPPI
+  const heightInch = elH / avgPPI
+
+  // Raster size: at least PRINT_DPI across the printed width, never below the
+  // source resolution (don't throw detail away), never above MAX_PRINT_PX.
+  const srcW = (el as any).originalImageWidth || (el.image as any)?.naturalWidth || elW
+  let pxW = Math.min(Math.max(Math.round(Math.max(widthInch * PRINT_DPI, srcW)), 1), MAX_PRINT_PX)
+  let pxH = Math.max(1, Math.round(pxW * (elH / elW)))   // ← the creator's final aspect ratio
+  if (pxH > MAX_PRINT_PX) {
+    pxH = MAX_PRINT_PX
+    pxW = Math.max(1, Math.round(pxH * (elW / elH)))
+  }
+
+  // Rotation is part of the artwork: print it rotated, in an expanded bounding box.
+  const rotation = el.rotation ?? 0
+  const rad = (rotation * Math.PI) / 180
+  const sin = Math.abs(Math.sin(rad))
+  const cos = Math.abs(Math.cos(rad))
+  const outW = Math.max(1, Math.round(pxW * cos + pxH * sin))
+  const outH = Math.max(1, Math.round(pxW * sin + pxH * cos))
+
+  const canvas  = document.createElement('canvas')
+  canvas.width  = outW
+  canvas.height = outH
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+
+  ctx.imageSmoothingEnabled = true
+  ;(ctx as any).imageSmoothingQuality = 'high'
+  ctx.globalAlpha = el.opacity ?? 1
+  ctx.translate(outW / 2, outH / 2)
+  if (rad) ctx.rotate(rad)
+  ctx.drawImage(el.image as CanvasImageSource, -pxW / 2, -pxH / 2, pxW, pxH)
+
+  const effDpi = pxW / widthInch   // real DPI after clamping
+
+  console.log(
+    `[JuniPrintArtwork] ${area}: ${widthInch.toFixed(2)}" x ${heightInch.toFixed(2)}" ` +
+    `→ ${outW}x${outH}px @ ${Math.round(effDpi)}dpi, rotation ${rotation}°`
+  )
+
+  return {
+    area,
+    base64:      canvas.toDataURL('image/png'),
+    widthInch:   Number((outW / effDpi).toFixed(2)),
+    heightInch:  Number((outH / effDpi).toFixed(2)),
+    pixelWidth:  outW,
+    pixelHeight: outH,
+    rotation,
+  }
+}
+
+export async function generateJuniPrintArtworkAllAreas(opts: {
+  blankData:     any
+  technologyId:  string
+  designsByArea: Record<string, { base64: string; filename?: string; layout?: DesignLayout }>
+}): Promise<JuniPrintArtwork[]> {
+  const out: JuniPrintArtwork[] = []
+  for (const [area, d] of Object.entries(opts.designsByArea)) {
+    try {
+      const art = await generateJuniPrintArtwork({
+        blankData:    opts.blankData,
+        technologyId: opts.technologyId,
+        area,
+        designBase64: d.base64,
+        designLayout: d.layout,
+      })
+      if (art) out.push(art)
+      else console.warn(`[JuniPrintArtwork] skipped ${area} — no artwork produced`)
+    } catch (err: any) {
+      console.error(`[JuniPrintArtwork] failed for ${area}:`, err?.message)
+    }
+  }
+  return out
+}

@@ -5,7 +5,7 @@ import JUNI2 from "../assets/JUNI-video.mp4"
 import EnhancedCanvas from '../features/designer/components/Canvas'
 import GalleryPickerModal from '../features/designer/components/GalleryPickerModal'
 import type { PayloadProductData } from '../features/designer/components/types'
-import { generateJuniMockupsAllColors, generateJuniCanvasLayout, generateJuniMockupsAllAreasAllColors, generateJuniMockupsCombined } from '../features/designer/components/JuniMockupBridge'
+import { generateJuniMockupsAllColors, generateJuniCanvasLayout, generateJuniMockupsAllAreasAllColors, generateJuniMockupsCombined, generateJuniPrintArtworkAllAreas } from '../features/designer/components/JuniMockupBridge'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -41,6 +41,11 @@ interface ProductSession {
   calculatedPrice?:      number
   priceBreakdown?:       any
   canvasLayoutSessionIds?: string[]
+  artworkByArea?: Record<string, {
+    url: string; filename: string
+    widthInch: number; heightInch: number
+    pixelWidth: number; pixelHeight: number
+  }>
   confirmedTitle?:       string
   _awaitingTitle?:       boolean
   _confirmedTitle?:      string
@@ -1177,20 +1182,22 @@ export default function AIAssistant({ vendorId }: Props) {
       showPositionPicker:  markers.showPositionPicker,
       ...extra,
     }
-    const msgIndex = Date.now()
-    setMessages(prev => [...prev, { ...baseMsg, _streamId: msgIndex } as any])
+    const msgIndex  = Date.now()
     const fullText  = markers.clean
+    // content is authoritative from the moment the message exists — sendToBackend reads
+    // it, and an empty assistant turn makes Gemini merge the user turns around it into
+    // one, which reads as a brand-new request and restarts the whole flow.
+    // _shown drives the typing animation at render time only.
+    setMessages(prev => [...prev, { ...baseMsg, content: fullText, _streamId: msgIndex, _shown: 0 } as any])
     const chunkSize = 1
     const delay     = 22
     let i = 0
     const tick = () => {
       i += chunkSize
-      const partial = fullText.slice(0, i)
-      setMessages(prev => prev.map(m => (m as any)._streamId === msgIndex ? { ...m, content: partial } : m))
+      setMessages(prev => prev.map(m => (m as any)._streamId === msgIndex ? { ...m, _shown: i } as any : m))
       if (i < fullText.length) setTimeout(tick, delay)
     }
     if (fullText.length > 0) setTimeout(tick, delay)
-    else setMessages(prev => prev.map(m => (m as any)._streamId === msgIndex ? { ...m, content: fullText } : m))
   }
 
   const sendToBackend = async (msgs: Message[], extra?: Record<string, any>) => {
@@ -1245,7 +1252,27 @@ export default function AIAssistant({ vendorId }: Props) {
     // First pass — capture blankData and fix technologyId
     for (const rd of renderData) {
       if (rd.render_type === "BLANK_DETAILS" && rd.blankData) {
+        // A late response for a different blank must not clobber the session. Two
+        // overlapping POSTs resolved blank 14 and blank 26 in the same second.
+        const incomingBlankId = String(rd.id ?? rd.blankData?.id ?? "")
+        const lockedBlankId   = productSessionRef.current.blankId
+        if (lockedBlankId && incomingBlankId && incomingBlankId !== lockedBlankId) {
+          console.warn('[AIAssistant] Ignoring BLANK_DETAILS for', incomingBlankId, '— session locked to', lockedBlankId)
+          continue
+        }
+
         productSessionRef.current.blankData = rd.blankData
+
+        // blankId is otherwise only set by a product-card click, and that card is
+        // suppressed whenever BLANK_DETAILS arrives in the same response (it sets
+        // blankData, which the render condition checks). Without this the backend's
+        // blank_id guard has nothing to compare against and Gemini's guess wins.
+        const resolvedBlankId = rd.id ?? rd.blankData?.id
+        if (resolvedBlankId != null) {
+          productSessionRef.current.blankId   = String(resolvedBlankId)
+          productSessionRef.current.blankName = rd.name ?? rd.blankData?.name
+          console.log('[AIAssistant] blankId from BLANK_DETAILS:', resolvedBlankId, rd.name)
+        }
 
         console.log('🔵 [TechDebug] BLANK_DETAILS received:', {
           productName:      rd.blankData?.name,
@@ -1264,7 +1291,7 @@ export default function AIAssistant({ vendorId }: Props) {
             rawPrintT: rd.blankData?.printT,
           })
 
-          if (technologies.length > 1) {
+          if (technologies.length > 1 && !productSessionRef.current.technologyId) {
             console.log('🟢 [TechDebug] Multiple techs — should show picker')
             console.log('[AIAssistant] Multiple technologies found:', technologies.map((t: any) => t.technologyName))
             // Flag to suppress color/size picker from Gemini's reply
@@ -1490,6 +1517,66 @@ export default function AIAssistant({ vendorId }: Props) {
     } finally {
       setLoading(false)
       setActiveTool(undefined)
+    }
+  }
+
+  // ── Print-ready artwork, one file per designed area ───────────────────────
+  const buildPrintArtworks = async () => {
+    const session = productSessionRef.current
+    if (!session.blankData || !session.technologyId) return
+
+    const byArea: Record<string, any> =
+      (session.designsByArea && Object.keys(session.designsByArea).length > 0)
+        ? session.designsByArea
+        : (session.designBase64
+            ? { [session.area ?? 'front']: { base64: session.designBase64, filename: 'design.png' } }
+            : {})
+    if (!Object.keys(byArea).length) return
+
+    const singleArea = Object.keys(byArea).length === 1
+    const input: Record<string, { base64: string; filename?: string; layout?: any }> = {}
+    for (const [area, d] of Object.entries(byArea)) {
+      const base64 = (d as any).artworkBase64 ?? (d as any).base64
+      if (!base64 || base64.length < 100) continue
+      input[area] = {
+        base64,
+        filename: (d as any).filename,
+        layout: (d as any).layout ?? (singleArea ? (session as any)._lastEditLayout : undefined),
+      }
+    }
+    if (!Object.keys(input).length) return
+
+    try {
+      const artworks = await generateJuniPrintArtworkAllAreas({
+        blankData:     session.blankData,
+        technologyId:  session.technologyId!,
+        designsByArea: input,
+      })
+
+      const token = localStorage.getItem('vendorToken') ?? ''
+      const map: Record<string, any> = {}
+      for (const art of artworks) {
+        try {
+          const url = await preUploadMockup(art.base64, `print-artwork-${art.area}.png`, token)
+          map[art.area] = {
+            url,
+            filename:    `${art.area}-print-artwork.png`,
+            widthInch:   art.widthInch,
+            heightInch:  art.heightInch,
+            pixelWidth:  art.pixelWidth,
+            pixelHeight: art.pixelHeight,
+          }
+        } catch (err: any) {
+          console.error(`[JUNI artwork] upload failed for ${art.area}:`, err?.message)
+        }
+      }
+
+      if (Object.keys(map).length) {
+        session.artworkByArea = map
+        console.log('[JUNI artwork] print artwork ready:', Object.keys(map).join(', '))
+      }
+    } catch (err: any) {
+      console.error('[JUNI artwork] generation failed:', err?.message)
     }
   }
 
@@ -1735,12 +1822,10 @@ export default function AIAssistant({ vendorId }: Props) {
                             { showAreaPicker: { areas: areasToShow } } as any
                           )
                         }
-                        // Inform Gemini about colors/sizes silently for context
-                        const colorStr = colors.map(c => `${c.name}:${c.hex}`).join(", ")
-                        sendToBackend([
-                          ...messages,
-                          { role:"user" as const, content: `Colors: ${colors.map(c=>c.name).join(", ")} | Sizes: ${sizes.join(", ")} | HEX: ${colorStr} | Frontend handling area and upload.` }
-                        ]).catch(() => {})
+                        // No backend call here. Colors and sizes already travel on every
+                        // request inside productSession. This fire-and-forget message
+                        // discarded its own response, cost a 19-39s round trip, restarted
+                        // Gemini's discovery flow, and raced the design upload.
                       }}
                     />
                   )}
@@ -2039,6 +2124,8 @@ export default function AIAssistant({ vendorId }: Props) {
                           if (ids.length > 0) productSessionRef.current.canvasLayoutSessionIds = ids
                         }
 
+                        await buildPrintArtworks()
+
                         // Frontend forces title question — never trust Gemini for this
                         productSessionRef.current._awaitingTitle = true
                         addAssistantMessage(`Looks great! What would you like to name this product? 🏷️`)
@@ -2092,7 +2179,12 @@ export default function AIAssistant({ vendorId }: Props) {
                     boxShadow: msg.role==="user"?"0 2px 12px rgba(232,98,26,0.3)":"0 1px 4px rgba(0,0,0,0.08)",
                     border: msg.role==="assistant"?"1px solid #f0f0f0":"none",
                   }}>
-                    {renderMarkdown(msg.content, msg.role==="user")}
+                    {renderMarkdown(
+                      msg.role === "assistant" && (msg as any)._shown != null
+                        ? msg.content.slice(0, (msg as any)._shown)
+                        : msg.content,
+                      msg.role === "user"
+                    )}
                   </div>
 
                   {/* Suggestion chips */}

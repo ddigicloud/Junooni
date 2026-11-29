@@ -152,7 +152,7 @@ export default function McpAuthorizePage() {
     return () => window.removeEventListener("pageshow", reset)
   }, [])
 
-  const loginUrl = `/login?return_to=${encodeURIComponent(window.location.href)}`
+  const loginUrl = `/sign-in?return_to=${encodeURIComponent(window.location.href)}`
 
   // ── Invalid request ───────────────────────────────────────────────────────
   if (!redirectValid) {

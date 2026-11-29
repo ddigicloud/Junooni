@@ -368,7 +368,7 @@ async function dispatchTool(
 export async function POST(req: MedusaRequest, res: MedusaResponse) {
   try {
     const {
-      messages, vendorId, action, supportMessage, currentPage,
+      messages, vendorId, action, supportMessage, currentPage, sessionStage,
      base64, fileUrl, mockupUrl, filename, mimeType,
       // FIX E3: Only session ID, never the base64 blob itself
       approvedMockupSessionId,
@@ -379,6 +379,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       action?:                 string
       supportMessage?:         string
       currentPage?:            string
+      sessionStage?:           string
       base64?:                 string
       fileUrl?:                string
       mockupUrl?:              string
@@ -516,9 +517,20 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
 
     // ── Gemini chat ───────────────────────────────────────────────────────────
 
+    const stageNote = (sessionStage && sessionStage !== "initial")
+      ? `\n\n## CURRENT SESSION STATE — DO NOT RESTART THE FLOW\n` +
+        `Stage: ${sessionStage}\n` +
+        `The creator has ALREADY chosen their product: blank_id=${productSession?.blankId ?? "unknown"}` +
+        `${productSession?.blankName ? ` (${productSession.blankName})` : ""}.\n` +
+        `Do NOT call detect_product_intent, search_blanks or get_blank_details again.\n` +
+        `Colours, sizes, print area, design upload and mockup preview are handled by the app, not by you.\n` +
+        `Continue from the stage above.`
+      : ""
+
     const systemPrompt =
       buildSystemPrompt(vendor, currentPage) +
-      INLINE_PRODUCT_PROMPT
+      INLINE_PRODUCT_PROMPT +
+      stageNote
 
     const functionDeclarations = [
       ...JUNI_TOOLS,
@@ -655,21 +667,14 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     if (firstMockupResult) {
       const firstData = firstMockupResult.data
 
-      const hexPart = messages
-        .map((m: any) => m.content)
-        .reverse()
-        .find((c: string) => c.includes("HEX:"))
+      // Colours come from productSession, not from scraping chat text for "HEX:".
+      // The frontend no longer sends that synthetic message (see EDIT 1).
+      const allColors = (productSession?.selectedColors ?? [])
+        .filter((c: any) => c?.hex?.startsWith("#"))
+        .map((c: any) => ({ name: c.name, hex: c.hex }))
 
-      if (hexPart && firstData?.blank_id && firstData?.design_session_id) {
-        const hexMatch = hexPart.match(/HEX:\s*([^|]+)/i)
-        if (hexMatch) {
-          const colorPairs = hexMatch[1].trim().split(",").map((s: string) => s.trim())
-          const allColors  = colorPairs.map((pair: string) => {
-            const colonIdx = pair.lastIndexOf(":")
-            if (colonIdx === -1) return null
-            return { name: pair.slice(0, colonIdx).trim(), hex: pair.slice(colonIdx + 1).trim() }
-          }).filter((c: any) => c && c.hex?.startsWith("#"))
-
+      if (allColors.length > 0 && firstData?.blank_id && firstData?.design_session_id) {
+        {
           const remainingColors = allColors.filter(
             (c: any) => c.hex.toLowerCase() !== (firstData.color_hex ?? "").toLowerCase()
           )

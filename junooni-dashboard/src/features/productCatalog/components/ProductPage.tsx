@@ -1104,7 +1104,7 @@ const getPrimaryCategoryPath = (): { url: string, label: string }[] => {
                           }
                         </Button>
 
-                        {planLimitReached && (
+                        {planCheckDone && planLimitReached && (
                           <p className="text-xs text-center text-red-500">
                             You've reached your limit on the current plan. Upgrade to add more products.
                           </p>

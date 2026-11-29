@@ -51,12 +51,13 @@ export function registerMockupSession(vendorId: string, sessionId: string): void
   } else {
     vendorMockupRegistry.set(vendorId, { sessions: [sessionId], createdAt: new Date() })
   }
-  // Auto-delete after 2 hours
+  // Auto-delete after 2 hours — this session only. Deleting the whole vendor entry
+  // meant the first session to expire took every later one with it.
   setTimeout(() => {
     const entry = vendorMockupRegistry.get(vendorId)
-    if (entry && entry.sessions.includes(sessionId)) {
-      vendorMockupRegistry.delete(vendorId)
-    }
+    if (!entry) return
+    entry.sessions = entry.sessions.filter(s => s !== sessionId)
+    if (entry.sessions.length === 0) vendorMockupRegistry.delete(vendorId)
   }, 2 * 60 * 60 * 1000)
 }
 
@@ -137,6 +138,47 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
   }
 }
 
+// ─── Query cleaning + relevance scoring ──────────────────────────────────────
+
+const COMMAND_WORDS = /\b(create|make|build|add|design|new|a|an|the|some|please|i|me|my|want|need|to|for|with|product|lets|let's)\b/g
+
+// Words in half the catalog — useless as a search term, still useful for scoring
+const GENERIC_TOKENS = new Set([
+  "tshirt","t","shirt","tee","tees","hoodie","sweatshirt","mug","cup","cap","hat",
+  "bag","tote","poster","case","cover","phone","unisex","mens","womens","custom","printed",
+])
+
+function cleanQuery(raw: string): string {
+  return String(raw ?? "").toLowerCase().replace(COMMAND_WORDS, " ").replace(/\s+/g, " ").trim()
+}
+
+// Creator's own words first, then distinctive tokens, then the alias map
+function buildSearchTerms(rawQuery: string): string[] {
+  const cleaned = cleanQuery(rawQuery)
+  const terms: string[] = []
+  if (cleaned) terms.push(cleaned)                          // "unisex supima t-shirt"
+  const distinctive = cleaned
+    .split(/[\s\-_/]+/)
+    .filter(t => t.length > 3 && !GENERIC_TOKENS.has(t))
+    .sort((a, b) => b.length - a.length)
+  terms.push(...distinctive)                                // "supima"
+  terms.push(...mapQueryToSearchTerm(cleaned || rawQuery))  // "Basic","Tee",…
+  return [...new Set(terms.filter(Boolean))]
+}
+
+function scoreDoc(doc: any, rawQuery: string): number {
+  const name = String(doc?.name ?? "").toLowerCase()
+  const q    = cleanQuery(rawQuery)
+  if (!name || !q) return 0
+  if (name === q)       return 100
+  if (name.includes(q)) return 95
+  const tokens = q.split(/[\s\-_/]+/).filter(t => t.length > 2)
+  if (!tokens.length) return 0
+  const hits        = tokens.filter(t => name.includes(t)).length
+  const distinctive = tokens.filter(t => !GENERIC_TOKENS.has(t) && name.includes(t)).length
+  return Math.round((hits / tokens.length) * 70) + distinctive * 10
+}
+
 // ─── detect_product_intent ────────────────────────────────────────────────────
 
 export function handleDetectProductIntent(args: { raw_request: string }) {
@@ -167,11 +209,15 @@ export function handleDetectProductIntent(args: { raw_request: string }) {
     "logo", "design", "artwork", "image", "my art", "upload", "png", "file", "jpeg", "jpg",
   ].some(k => text.includes(k))
 
+  // Pass the creator's own words through. Collapsing "unisex supima t-shirt"
+  // to "tshirt" is what makes search_blanks return a random tee.
+  const cleaned = cleanQuery(args.raw_request)
+
   return {
     ok: true,
     data: {
       detected_type:    detectedType,
-      search_query:     detectedType ?? (text.trim().split(" ").slice(0, 3).join(" ") || "tshirt"),
+      search_query:     cleaned || detectedType || "tshirt",
       mentioned_colors: colors,
       has_design:       hasDesign,
       needs_design:     !hasDesign,
@@ -269,23 +315,49 @@ export async function handleSearchBlanks(args: { query: string; limit?: number; 
   const headers    = PAYLOAD_SECRET ? { Authorization: `Bearer ${PAYLOAD_SECRET}` } : {}
 
   try {
-    const searchTerms = mapQueryToSearchTerm(args.query)
+    const searchTerms = buildSearchTerms(args.query)
+    console.log(`[search_blanks] query="${args.query}" → terms: ${JSON.stringify(searchTerms)}`)
+
     let docs: any[] = []
+    let matchedTerm = ""
     for (const term of searchTerms) {
-      const url = buildPayloadSearchUrl(PAYLOAD_API, COLLECTION, term, limit)
-      const { data } = await axios.get(url, { headers })
-      docs = data?.docs ?? []
-      if (docs.length > 0) break
-      const typeUrl = buildPayloadProductTypeUrl(PAYLOAD_API, COLLECTION, term, limit)
-      const { data: typeData } = await axios.get(typeUrl, { headers })
-      docs = typeData?.docs ?? []
-      if (docs.length > 0) break
+      try {
+        const url = buildPayloadSearchUrl(PAYLOAD_API, COLLECTION, term, limit)
+        const { data } = await axios.get(url, { headers })
+        docs = data?.docs ?? []
+        if (docs.length > 0) { matchedTerm = term; break }
+        const typeUrl = buildPayloadProductTypeUrl(PAYLOAD_API, COLLECTION, term, limit)
+        const { data: typeData } = await axios.get(typeUrl, { headers })
+        docs = typeData?.docs ?? []
+        if (docs.length > 0) { matchedTerm = term; break }
+      } catch (termErr: any) {
+        console.warn(`[search_blanks] term "${term}" failed: ${termErr.message}`)
+        docs = []
+      }
     }
+
+    let isFallback = false
     if (docs.length === 0) {
+      isFallback = true
       const allUrl = buildPayloadListUrl(PAYLOAD_API, COLLECTION, 100)
       const { data: allData } = await axios.get(allUrl, { headers })
       docs = allData?.docs ?? []
     }
+
+    // Best name match first, whichever term found them
+    docs = docs
+      .map((d: any) => ({ doc: d, score: scoreDoc(d, args.query) }))
+      .sort((a, b) => b.score - a.score)
+      .map(x => x.doc)
+
+    // "tshirt" matched "Unisex AOP Sweatshirt" at score 0 — a Payload coincidence,
+    // not a match. Treat it like the full-catalog fallback so Gemini asks instead of guessing.
+    if (!isFallback && docs.length > 0 && scoreDoc(docs[0], args.query) === 0) {
+      isFallback = true
+      console.log(`[search_blanks] term "${matchedTerm}" matched nothing relevant — treating as fallback`)
+    }
+
+    console.log(`[search_blanks] matched="${matchedTerm || "NONE — full catalog"}" top: ${docs.slice(0, 3).map((d: any) => d.name).join(" | ")}`)
 
     const products = args.inline_images
       ? await Promise.all(docs.map(async (doc: any) => {
@@ -312,9 +384,13 @@ export async function handleSearchBlanks(args: { query: string; limit?: number; 
       data: {
         count:  products.length,
         search_query: args.query,
+        matched_term: matchedTerm || null,
+        is_fallback:  isFallback,
         products,
         render_type: "PRODUCT_CARD_LIST",
-        note: products.length > 4 ? "Full catalog shown — pick the most relevant" : undefined,
+        note: isFallback
+          ? "No blank matched that name. These are ALL catalog items, not matches — show the creator the list and let them pick. Do NOT call get_blank_details on a guess."
+          : (products.length > 4 ? "Several matches — let the creator pick one." : undefined),
       },
     }
   } catch (err: any) {
@@ -977,6 +1053,18 @@ export async function handleCreateProductFromChat(
       console.warn(`[create_product_from_chat] ⚠️ blank_id mismatch — Gemini: ${args.blank_id}, Session: ${sessionBlankId} — using session`)
       args.blank_id = sessionBlankId
     }
+    if (!sessionBlankId) {
+      console.warn(`[create_product_from_chat] ⚠️ No blankId in productSession — trusting Gemini's blank_id=${args.blank_id}. This is how wrong products get created.`)
+    }
+
+    // Same guard for technology_id — only safe once the blank itself came from the session.
+    // Today a wrong one silently falls back to blank.printT[0], which is right by luck on
+    // single-tech blanks and wrong when the creator used the TechPicker.
+    const sessionTechId = (req.body as any)?.productSession?.technologyId
+    if (sessionBlankId && sessionTechId && sessionTechId !== args.technology_id) {
+      console.warn(`[create_product_from_chat] ⚠️ technology_id mismatch — Gemini: ${args.technology_id}, Session: ${sessionTechId} — using session`)
+      args.technology_id = sessionTechId
+    }
 
     const blankIdStr = String(args.blank_id)
     if (!blankIdStr || isNaN(Number(blankIdStr)) || Number(blankIdStr) <= 0) {
@@ -1197,44 +1285,70 @@ export async function handleCreateProductFromChat(
       // uploadFilesWorkflow imported statically at top of file
       const uploadArtworkFiles = uploadFilesWorkflow
       const artworkFiles: Array<{ filename: string; mimeType: string; content: string; access: "private" }> = []
+      const fileAreas: string[] = []   // area per artworkFiles entry, kept in lockstep
 
-      // Design files — one per area if multi-area, single file otherwise
-      // Original size preserved — manufacturer needs exact design files
+      // ── Print-ready artwork, one file per designed area ────────────────────
+      // JUNI pre-uploads the creator's FINAL design per area (stretch/rotation
+      // baked in) and sends only the URLs in productSession.artworkByArea.
+      const artworkByArea: Record<string, any> = productSession?.artworkByArea ?? {}
+      const artworkMeta: Array<{ area: string; info: any }> = []
+
+      for (const [area, info] of Object.entries<any>(artworkByArea)) {
+        if (!info?.url) continue
+        try {
+          const { data } = await axios.get(info.url, { responseType: "arraybuffer" })
+          artworkFiles.push({
+            filename: info.filename ?? `${area.toLowerCase()}-print-artwork.png`,
+            mimeType: "image/png",
+            content:  Buffer.from(data).toString("base64"),
+            access:   "private",
+          })
+          fileAreas.push(area.toLowerCase())
+          artworkMeta.push({ area: area.toLowerCase(), info })
+          console.log(`[create_product_from_chat] Print artwork [${area}]: ` +
+            `${info.widthInch}" x ${info.heightInch}" (${info.pixelWidth}x${info.pixelHeight}px)`)
+        } catch (e: any) {
+          console.warn(`[create_product_from_chat] Print artwork fetch failed for ${area}: ${e.message}`)
+        }
+      }
+
       const designsByArea = args.designs_by_area ?? {}
       const hasMultiArea  = Object.keys(designsByArea).length > 1
 
-      if (hasMultiArea) {
-        // Multi-area: use artworkBase64 (clipped) if available, fall back to base64 (original)
-        for (const [area, areaDesign] of Object.entries(designsByArea)) {
-          const d = areaDesign as any
-          const artworkBase64 = d.artworkBase64 && d.artworkBase64.length > 100 ? d.artworkBase64 : null
-          const base64ToUse   = artworkBase64 ?? d.base64
-          if (!base64ToUse || base64ToUse.length < 100) continue
-          console.log(`[create_product_from_chat] Multi-area [${area}]: using ${artworkBase64 ? 'clipped-artwork' : 'original-upload'}`)
-          artworkFiles.push({
-            filename: artworkBase64 ? `edited-design-${area}.png` : (d.filename ?? `design-${area}.png`),
-            mimeType: "image/png",
-            content:  base64ToUse.replace(/^data:[^;]+;base64,/, ""),
-            access:   "private",
-          })
-        }
-       } else {
-        // Single area: prefer session_design_base64 (has canvas edits: stretch/resize)
-        // Fall back to designFileStore (original upload) if not available
-        const editedDesign = (args as any).session_design_base64
-        const designBase64ToUse = (editedDesign && editedDesign.length > 100)
-          ? editedDesign
-          : design?.base64
+      // ── Fallback: old behaviour, only if no print artwork arrived ──────────
+      if (artworkFiles.length === 0) {
+        if (hasMultiArea) {
+          for (const [area, areaDesign] of Object.entries(designsByArea)) {
+            const d = areaDesign as any
+            const artworkBase64 = d.artworkBase64 && d.artworkBase64.length > 100 ? d.artworkBase64 : null
+            const base64ToUse   = artworkBase64 ?? d.base64
+            if (!base64ToUse || base64ToUse.length < 100) continue
+            console.log(`[create_product_from_chat] Multi-area [${area}]: using ${artworkBase64 ? 'clipped-artwork' : 'original-upload'}`)
+            artworkFiles.push({
+              filename: artworkBase64 ? `edited-design-${area}.png` : (d.filename ?? `design-${area}.png`),
+              mimeType: "image/png",
+              content:  base64ToUse.replace(/^data:[^;]+;base64,/, ""),
+              access:   "private",
+            })
+            fileAreas.push(area.toLowerCase())
+          }
+        } else {
+          const editedDesign = (args as any).session_design_base64
+          const designBase64ToUse = (editedDesign && editedDesign.length > 100)
+            ? editedDesign
+            : design?.base64
 
-        console.log(`[create_product_from_chat] Design source: ${editedDesign ? 'session_edited' : 'original_upload'}, length: ${designBase64ToUse?.length}`)
+          console.log(`[create_product_from_chat] Design source: ${editedDesign ? 'session_edited' : 'original_upload'}, length: ${designBase64ToUse?.length}`)
 
-        if (designBase64ToUse && designBase64ToUse.length > 100) {
-          artworkFiles.push({
-            filename: design?.filename ?? `design-${args.design_area ?? "front"}.png`,
-            mimeType: design?.mimeType ?? "image/png",
-            content:  designBase64ToUse.replace(/^data:[^;]+;base64,/, ""),
-            access:   "private",
-          })
+          if (designBase64ToUse && designBase64ToUse.length > 100) {
+            artworkFiles.push({
+              filename: design?.filename ?? `design-${args.design_area ?? "front"}.png`,
+              mimeType: design?.mimeType ?? "image/png",
+              content:  designBase64ToUse.replace(/^data:[^;]+;base64,/, ""),
+              access:   "private",
+            })
+            fileAreas.push((args.design_area ?? "front").toLowerCase())
+          }
         }
       }
 

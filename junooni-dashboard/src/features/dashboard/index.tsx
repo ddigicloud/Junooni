@@ -854,7 +854,7 @@ const DashboardPage = () => {
           {(() => {
             const PLAN_LIMITS: Record<string, number | null> = { free: 30, starter: 50, growth: null, pro: null, enterprise: null };
             const limit = PLAN_LIMITS[(vendorPlan || 'free').toLowerCase()] ?? null;
-            const isAtLimit = limit !== null && productsCount >= limit;
+            const isAtLimit = !dataLoading && limit !== null && productsCount >= limit;
             return (
               <div className="flex flex-col items-start gap-1 mt-4 md:mt-0">
                 <Button
@@ -881,6 +881,7 @@ const DashboardPage = () => {
             ref={popupButtonsRef}
             totalProducts={productsCount}
             vendorPlan={vendorPlan}
+            isCountLoading={dataLoading}
           />
         </div>
 
