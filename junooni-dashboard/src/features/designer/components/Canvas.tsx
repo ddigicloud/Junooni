@@ -1364,7 +1364,7 @@ useEffect(() => {
                         canvasConfigs={canvasConfigs} canvasPrintableAreas={printableAreas}
                         productColor={activeColor} displayDimensions={dims}
                         isMainPreview={true} isSelected={true} onSelect={() => {}} productData={productData}
-                        onCapture={(b64, hex) => { if (b64) previewCapturesRef.current[hex] = b64; }}
+                        onCapture={(b64, hex) => { if (b64 && heroMockup) previewCapturesRef.current[`${heroMockup.id}_${hex}`] = b64; }}
                       />
                     );
                   })() : (
@@ -2176,45 +2176,68 @@ const renderTechnologySelector = () => {
                 // The DOM canvas is live right now, so capture it before anything else runs.
                 let mockupResults: any[]
 
-                if (isCylindrical && !isMultiArea) {
-                  // Mugs / cylindrical: headless pixi never renders correctly.
-                  // • Active color → use the render the user already saw (cylindrical ✓)
-                  //   OR fall back to renderMockupDirectly (flat, but visible + correct placement)
-                  // • Other colors  → renderMockupDirectly (flat, but visible + correct placement)
-                  mockupResults = await Promise.all(
-                    selectedColors.map(async (c: any) => {
-                      let base64 = ''
+                if (isCylindrical) {
+                  // Mugs / cylindrical: a single design area can have MULTIPLE
+                  // mockup photos (different camera angles — e.g. this mug's
+                  // "Left"/"Right" shots), and ALL of them need to be saved,
+                  // not just whichever one the old code picked first.
+                  mockupResults = []
+                  for (const area of areasWithDesigns) {
+                    for (const c of selectedColors) {
+                      const colorMockups = getMockupsForColor(
+                        productData, c.value, activeTechnology,
+                        productData?.size_Images ? activeSize : undefined,
+                      )
+                      const areaMockups = colorMockups.filter((m: any) =>
+                        m.area?.some((a: any) => a.areaName?.toLowerCase() === area.toLowerCase()),
+                      )
+                      const mockupsToRender =
+                        areaMockups.length > 0 ? areaMockups :
+                        colorMockups.length > 0 ? colorMockups :
+                        heroMockupForSave ? [heroMockupForSave] : []
 
-                      if (previewCapturesRef.current[c.value]) {
-                        // Perfect: reuse the cylindrical render the user already approved
-                        base64 = previewCapturesRef.current[c.value]
-                      } else {
-                        // Best-effort flat composite for each color
-                        const colorMockups = getMockupsForColor(
-                          productData, c.value, activeTechnology,
-                          productData?.size_Images ? activeSize : undefined,
-                        )
-                        const mockupForColor =
-                          colorMockups.find((m: any) =>
-                            m.area?.some((a: any) => a.areaName?.toLowerCase() === primaryArea.toLowerCase()),
-                          ) ??
-                          colorMockups[0] ??
-                          heroMockupForSave
-                        if (mockupForColor) {
-                          base64 = await renderMockupDirectly(
-                            mockupForColor,
-                            designHook.getVisibleDesignElements(designHook.designElements) as any,
-                            getAllCanvasConfigs,
-                            getAllPrintableAreas,
-                            c.value,
-                            1000,
-                          ) as string ?? ''
+                      for (const mockupPhoto of mockupsToRender) {
+                        let base64 = ''
+                        const captureKey = `${mockupPhoto.id}_${c.value}`
+
+                        try {
+                          if (previewCapturesRef.current[captureKey]) {
+                            // Reuse the exact pixi render the user already saw for THIS photo
+                            base64 = previewCapturesRef.current[captureKey]
+                          } else {
+                            const areaElements = { [area]: getElementsForArea(area) }
+                            base64 = await renderMockupDirectly(
+                              mockupPhoto,
+                              designHook.getVisibleDesignElements(areaElements) as any,
+                              getAllCanvasConfigs,
+                              getAllPrintableAreas,
+                              c.value,
+                              1000,
+                            ) as string ?? ''
+                          }
+                        } catch (err: any) {
+                          console.error(
+                            `[JUNI Save] cylindrical render failed for ${area}/${c.name}/${mockupPhoto.title ?? mockupPhoto.id}:`,
+                            err?.message,
+                          )
                         }
-                      }
 
-                      return { base64, colorHex: c.value, colorName: c.name, area: primaryArea }
-                    })
-                  )
+                        if (base64) {
+                          mockupResults.push({
+                            base64,
+                            colorHex: c.value,
+                            colorName: mockupsToRender.length > 1
+                              ? `${c.name} (${mockupPhoto.title ?? mockupPhoto.viewAngle ?? mockupPhoto.id})`
+                              : c.name,
+                            area,
+                          })
+                        }
+
+                        // Yield to the browser between renders so the tab stays responsive
+                        await new Promise(resolve => setTimeout(resolve, 0))
+                      }
+                    }
+                  }
                 } else {
                   // Non-cylindrical (apparel, flat products): original flow unchanged
                   mockupResults = isMultiArea

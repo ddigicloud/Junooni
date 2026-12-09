@@ -325,6 +325,7 @@ const ProductPage = () => {
         
         if (storedProduct) {
           const parsedProduct = JSON.parse(storedProduct);
+          console.log("🔍 [sessionStorage] raw features:", JSON.stringify(parsedProduct.features, null, 2));
           setProduct(parsedProduct);
           
           // Set default selections
@@ -356,6 +357,7 @@ const ProductPage = () => {
         }
         
         const data = await response.json();
+        console.log("🔍 [fetch] raw features:", JSON.stringify(data.features, null, 2));
         setProduct(data);
         
         // Set default selections
@@ -557,17 +559,51 @@ const ProductPage = () => {
   };
 
   // Extract features
-  const extractFeatures = (): string[] => {
-    if (product?.features?.root?.children) {
-      return product.features.root.children.map((node: ParagraphNode) => {
-        if (node.type === "paragraph" && node.children) {
-          const textNodes = node.children.filter((child: TextNode) => child.type === "text");
-          return textNodes.map((textNode: TextNode) => textNode.text).join(" ");
-        }
-        return "";
-      }).filter((text: string) => text !== "");
+ const extractTextFromNode = (node: any): string => {
+    if (!node) return "";
+    if (node.type === "text") return node.text || "";
+    if (Array.isArray(node.children)) {
+      return node.children.map(extractTextFromNode).join("");
     }
-    return [];
+    return "";
+  };
+
+  const extractFeatures = (): string[] => {
+    const root = product?.features?.root as any;
+    console.log("🔍 extractFeatures root:", root);
+    if (!root?.children) {
+      console.log("🔍 extractFeatures: no root.children, bailing");
+      return [];
+    }
+
+    const results: string[] = [];
+
+    const walk = (nodes: any[]) => {
+      nodes.forEach((node) => {
+        if (!node) return;
+        console.log("🔍 node type:", node.type, node);
+
+        if (node.type === "listitem") {
+          const ownChildren = (node.children || []).filter((c: any) => c.type !== "list");
+          const text = extractTextFromNode({ children: ownChildren }).trim();
+          if (text) results.push(text);
+
+          (node.children || [])
+            .filter((c: any) => c.type === "list")
+            .forEach((l: any) => walk(l.children || []));
+        } else if (node.type === "list") {
+          walk(node.children || []);
+        } else if (node.type === "paragraph") {
+          const text = extractTextFromNode(node).trim();
+          if (text) results.push(text);
+        } else if (Array.isArray(node.children)) {
+          walk(node.children);
+        }
+      });
+    };
+
+    walk(root.children);
+    return results;
   };
   
   // Format description
@@ -722,6 +758,7 @@ const getPrimaryCategoryPath = (): { url: string, label: string }[] => {
   }
 
   const features = extractFeatures();
+  console.log("🔍 final features array:", features);
   const descriptionParagraphs = formatDescription();
   const allTags = getAllTags();
   const breadcrumbs = getPrimaryCategoryPath();

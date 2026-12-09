@@ -18,7 +18,7 @@ import {
   Phone
 } from "lucide-react";
 
-import ChatwootWidget from '@/components/ChatwootWidget';
+// import ChatwootWidget from '@/components/ChatwootWidget';
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import {
@@ -72,33 +72,27 @@ const HelpCenter = () => {
   const { toast } = useToast();
 
   // Function to open Chatwoot widget
+    // Function to open the JUNI assistant widget
   const openChatwoot = () => {
-    // Check if the Chatwoot API is available
-    if (window.$chatwoot && typeof window.$chatwoot.toggle === 'function') {
-      // Use the confirmed working method
-      window.$chatwoot.toggle();
+    if (typeof (window as any).openJuni === 'function') {
+      (window as any).openJuni();
     } else {
-      //console.log('Chatwoot API not ready yet, waiting...');
-      
-      // Notify the user
       toast({
         title: "Opening Support Chat",
         description: "Please wait a moment while we connect you to support...",
       });
-      
-      // Try again after a short delay to allow for Chatwoot initialization
+
       setTimeout(() => {
-        if (window.$chatwoot && typeof window.$chatwoot.toggle === 'function') {
-          window.$chatwoot.toggle();
+        if (typeof (window as any).openJuni === 'function') {
+          (window as any).openJuni();
         } else {
-          //console.error('Chatwoot API still not available after delay');
           toast({
             title: "Support Chat Issue",
             description: "The support chat couldn't be opened. Please refresh the page and try again.",
             variant: "destructive",
           });
         }
-      }, 1500); // 1.5 second delay
+      }, 1500);
     }
   };
   
@@ -480,7 +474,7 @@ const HelpCenter = () => {
         </div>
         
         {/* Chatwoot Widget */}
-        <ChatwootWidget />
+        {/* <ChatwootWidget /> */}
       </div>
     );
   }
@@ -631,7 +625,7 @@ const HelpCenter = () => {
       </div>
       
       {/* Chatwoot Widget */}
-      <ChatwootWidget />
+      {/* <ChatwootWidget /> */}
     </div>
   );
 };

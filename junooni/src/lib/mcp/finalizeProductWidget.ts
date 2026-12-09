@@ -178,7 +178,6 @@ function draw(){
   h += '<div class="custom pick' + (S.tier===3?' on':'') + '"><div class="cur">₹<input id="cp" inputmode="numeric" placeholder="' + tiers[1].price + '" value="' + esc(S.custom) + '"></div>' +
        '<div class="earn" id="earn"></div></div>'
   h += '<div class="warn" id="warn"></div>'
-  h += '<div class="note">Earnings = price − 5% payment fee − base cost. 0% JUNOONI commission.</div></div>'
 
   h += '<button class="go" id="go">' + (locked ? 'Sent ✓' : 'Create product →') + '</button><div class="status" id="st"></div>'
   app.innerHTML = h

@@ -129,7 +129,7 @@ function base64ToBuffer(base64: string): Buffer {
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const clean = hex.replace("#", "").replace(/^0+/, "")
+  const clean = hex.replace("#", "")
   if (clean.length < 6) return { r: 255, g: 255, b: 255 }
   return {
     r: parseInt(clean.slice(0, 2), 16),
@@ -560,8 +560,6 @@ export async function handleGenerateInlineMockup(args: {
     const colorHex = args.selected_color_hex || doc.colorOptions?.[0]?.colorHex || "#ffffff"
     const areaName = (args.area ?? "front").toLowerCase().trim()
 
-    // custAreas[].areaName = "Front","Back","Left_sleeves","Right_sleeves"
-    // args.area could be "front","back","left","left_sleeves" — normalize for matching
     const custArea = tech.custAreas?.find((a: any) => {
       const cName = (a.areaName ?? "").toLowerCase().replace(/_/g, "").replace(/-/g, "")
       const target = areaName.replace(/_/g, "").replace(/-/g, "")
@@ -574,84 +572,37 @@ export async function handleGenerateInlineMockup(args: {
     const allPhotos: any[] = tech.mockupPhotos ?? []
     const colorLower = colorHex.toLowerCase()
 
-    // CONFIRMED from API response:
-    // mockupPhotos[].viewAngle = "front" | "back" | "left" | "right"
-    // mockupPhotos[].area[0].areaName = "Front" | "Back" | "Left_sleeves" | "Right_sleeves"
-    // mockupPhotos[].photoColor = "#00000000" (neutral/needs tinting) | actual hex (pre-colored)
-    // custAreas[].areaName = "Front" | "Back" | "Left_sleeves" | "Right_sleeves"
-
     const matchesArea = (photo: any, targetArea: string): boolean => {
       const target = targetArea.toLowerCase().replace(/_/g, "").replace(/\s/g, "")
-      // viewAngle: "front","back","left","right"
       const va = (photo.viewAngle ?? "").toLowerCase().replace(/_/g, "")
       if (va === target) return true
-      // Sleeve partial match: "leftsleeves"→"left", "rightsleeves"→"right"
       if (va && target.startsWith(va)) return true
-      // area[0].areaName: "Front","Back","Left_sleeves","Right_sleeves"
       const an = (photo.area?.[0]?.areaName ?? "").toLowerCase().replace(/_/g, "")
       if (an === target) return true
       if (an && (an.startsWith(target) || target.startsWith(an))) return true
       return false
     }
 
-    // Filter photos matching the selected area, then pick best color match
     const areaPhotos = allPhotos.filter(p => matchesArea(p, areaName))
+    const pool = areaPhotos.length > 0 ? areaPhotos : allPhotos
     console.log(`[generate_inline_mockup] area="${areaName}" → ${areaPhotos.length} photos (viewAngles: ${areaPhotos.map((p:any)=>p.viewAngle).join(",")}, colors: ${areaPhotos.map((p:any)=>p.photoColor).join(",")})`)
 
-    const mockupPhoto = (() => {
-      const pool = areaPhotos.length > 0 ? areaPhotos : allPhotos
-      const isCylindricalType = ['mug', 'bottle', 'tumbler'].some(k =>
-        (doc.productType ?? '').toLowerCase().includes(k)
-      )
-      if (isCylindricalType) {
-        const neutral = pool.find((p: any) => p.photoColor === "#00000000" || !p.photoColor)
-        if (neutral) return neutral
-        const withDisp = pool.find((p: any) => p.dispMaps?.length > 0)
-        if (withDisp) return withDisp
-      }
-      const exact   = pool.find((p: any) => p.photoColor?.toLowerCase() === colorLower)
-      if (exact) return exact
-      const neutral = pool.find((p: any) => p.photoColor === "#00000000" || !p.photoColor)
-      if (neutral) return neutral
-      return pool[0] ?? null
-    })()
+    const isCylindrical = ['mug','bottle','tumbler'].some(t => (doc.productType ?? '').toLowerCase().includes(t))
 
-    // ── DIAGNOSTIC: full mockup selection trace for cylindrical products ──
-    if (["mug","bottle","tumbler"].some(t => (doc.productType ?? "").toLowerCase().includes(t))) {
-      console.log("[mug-diag] ===== CYLINDRICAL PRODUCT DIAGNOSTIC =====")
-      console.log("[mug-diag] productType:", doc.productType)
-      console.log("[mug-diag] technology found:", !!tech, "tech.id:", tech?.id)
-      console.log("[mug-diag] allPhotos count:", allPhotos.length)
-      console.log("[mug-diag] allPhotos summary:", JSON.stringify(
-        allPhotos.map((p: any, i: number) => ({
-          idx:        i,
-          viewAngle:  p.viewAngle,
-          photoColor: p.photoColor,
-          hasUrl:     !!p.photo?.url,
-          url:        p.photo?.url?.slice(-40),
-          dispMaps:   p.dispMaps?.length ?? 0,
-          alpMasks:   p.alpMasks?.length ?? 0,
-          hasLight:   !!(p.light?.[0]),
-          pfEngine:   p.render?.pfEngine ?? p.pfEngine,
-          areaName:   p.area?.[0]?.areaName,
-        }))
-      ))
-      console.log("[mug-diag] areaName arg:", areaName)
-      console.log("[mug-diag] areaPhotos count:", areaPhotos.length)
-      console.log("[mug-diag] selected mockupPhoto idx:", allPhotos.indexOf(mockupPhoto))
-      console.log("[mug-diag] selected mockupPhoto:", JSON.stringify({
-        viewAngle:  mockupPhoto?.viewAngle,
-        photoColor: mockupPhoto?.photoColor,
-        hasUrl:     !!mockupPhoto?.photo?.url,
-        dispMaps:   mockupPhoto?.dispMaps?.length ?? 0,
-        alpMaps:    mockupPhoto?.alpMasks?.length ?? 0,
-        hasLight:   !!(mockupPhoto?.light?.[0]),
-        pfEngine:   mockupPhoto?.render?.pfEngine ?? mockupPhoto?.pfEngine,
-      }))
-      console.log("[mug-diag] detectsPixiEngine result:", detectsPixiEngine(mockupPhoto, doc.productType ?? ""))
-      console.log("[mug-diag] isCylindrical (post-change):", ['mug','bottle','tumbler'].some(k => (doc.productType ?? '').toLowerCase().includes(k)))
-      console.log("[mug-diag] =============================================")
+    // ── Gather EVERY mockup photo matching this area+color — a single area/color
+    // combo can have multiple photos (different camera angles, e.g. "Left"/"Right").
+    // The old code took only the first match and silently dropped the rest.
+    let matchingPhotos: any[]
+    if (isCylindrical) {
+      matchingPhotos = pool.filter((p: any) => p.photoColor === "#00000000" || !p.photoColor || p.photoColor?.toLowerCase() === colorLower)
+      if (!matchingPhotos.length) matchingPhotos = pool.filter((p: any) => p.dispMaps?.length > 0)
+    } else {
+      matchingPhotos = pool.filter((p: any) => p.photoColor?.toLowerCase() === colorLower)
+      if (!matchingPhotos.length) matchingPhotos = pool.filter((p: any) => p.photoColor === "#00000000" || !p.photoColor)
     }
+    if (!matchingPhotos.length && pool.length) matchingPhotos = [pool[0]]
+
+    console.log(`[generate_inline_mockup] matchingPhotos: ${matchingPhotos.length} (${matchingPhotos.map((p:any)=>p.title ?? p.viewAngle ?? p.id).join(", ")})`)
 
     const designPhoto = custArea?.designCanvasPhotos?.find(
       (p: any) => p?.photoColor?.toLowerCase() === colorHex.toLowerCase()
@@ -702,206 +653,185 @@ export async function handleGenerateInlineMockup(args: {
       position: args.position ?? "center",
     }
 
-    // ── Cylindrical upgrade: if best photo has no dispMaps, find one that does ──
-    const isCylindrical = ['mug','bottle','tumbler'].some(t => (doc.productType ?? '').toLowerCase().includes(t))
-    let finalMockupPhoto = mockupPhoto
-    if (isCylindrical && finalMockupPhoto && !finalMockupPhoto.dispMaps?.length) {
-      const withDisp = allPhotos.find((p: any) => p.dispMaps?.length > 0)
-      if (withDisp) {
-        console.log(`[generate_inline_mockup] cylindrical: upgrading mockupPhoto to one with dispMaps`)
-        finalMockupPhoto = withDisp
+    // ── Render every matching photo ────────────────────────────────────────
+    const renderedMockups: Array<{ preview_base64: string; title?: string; photo_id?: string }> = []
+
+    for (const candidatePhoto of matchingPhotos) {
+      let finalMockupPhoto = candidatePhoto
+      if (isCylindrical && finalMockupPhoto && !finalMockupPhoto.dispMaps?.length) {
+        const withDisp = allPhotos.find((p: any) => p.dispMaps?.length > 0)
+        if (withDisp) finalMockupPhoto = withDisp
       }
-    }
 
-    // ── Debug: log mockupPhoto structure for cylindrical products ──────────
-    if (isCylindrical) {
-      console.log("[mug-diag] finalMockupPhoto === mockupPhoto:", finalMockupPhoto === mockupPhoto)
-      console.log("[mug-diag] finalMockupPhoto dispMaps:", finalMockupPhoto?.dispMaps?.length ?? 0)
-      console.log("[mug-diag] needsPixi will be:", isCylindrical || detectsPixiEngine(finalMockupPhoto, doc.productType ?? ""))
-      const ad = finalMockupPhoto?.area?.[0]?.design
-      console.log("[pixi-debug] area[0].design:", JSON.stringify({
-        coordinateX: ad?.coordinateX,
-        coordinateY: ad?.coordinateY,
-        coordinateWidth: ad?.coordinateWidth,
-        coordinateHeight: ad?.coordinateHeight,
-      }))
-      console.log("[pixi-debug] productType:", doc.productType)
-      console.log("[pixi-debug] finalMockupPhoto keys:", JSON.stringify({
-        hasPhoto:    !!finalMockupPhoto?.photo?.url,
-        photoUrl:    finalMockupPhoto?.photo?.url,
-        dispMaps:    finalMockupPhoto?.dispMaps,
-        alpMasks:    finalMockupPhoto?.alpMasks,
-        light:       finalMockupPhoto?.light,
-        pfEngine:    finalMockupPhoto?.render?.pfEngine,
-        areaKeys:    finalMockupPhoto?.area?.map((a: any) => Object.keys(a)),
-      }, null, 2))
-    }
+      // ── No mockup photo: solid color fallback ─────────────────────────────
+      if (!finalMockupPhoto?.photo?.url) {
+        const result = await compositeOnColor({ designBuffer: designResized, designLeft, designTop, colorHex, outW, outH })
+        renderedMockups.push({ preview_base64: result, title: finalMockupPhoto?.title, photo_id: finalMockupPhoto?.id })
+        continue
+      }
 
-    // ── No mockup photo: solid color fallback ─────────────────────────────
-    if (!finalMockupPhoto?.photo?.url) {
-      const result = await compositeOnColor({ designBuffer: designResized, designLeft, designTop, colorHex, outW, outH })
-      return { ok: true, data: { preview_base64: result, render_type: "MOCKUP_PREVIEW", area: areaName, color_hex: colorHex, ...echoArgs } }
-    }
+      const needsPixi = isCylindrical || detectsPixiEngine(finalMockupPhoto, doc.productType ?? "")
+      console.log(`[generate_inline_mockup] photo="${finalMockupPhoto.title ?? finalMockupPhoto.id}" needsPixi=${needsPixi}`)
 
-    // Force pixi for all cylindrical products regardless of photo metadata markers
-    const needsPixi = isCylindrical || detectsPixiEngine(finalMockupPhoto, doc.productType ?? "")
-    console.log(`[generate_inline_mockup] needsPixi=${needsPixi} isCylindrical=${isCylindrical} productType=${doc.productType}`)
+      const mockupResponse = await axios.get(`${PAYLOAD_API}${finalMockupPhoto.photo.url}`, { responseType: "arraybuffer" })
+      const rawData       = mockupResponse.data
+      const mockupBuffer  = Buffer.isBuffer(rawData) ? rawData
+        : Buffer.from(rawData instanceof ArrayBuffer ? rawData : Object.values(rawData as any))
+      if (mockupBuffer.length < 100) {
+        console.warn(`[generate_inline_mockup] photo="${finalMockupPhoto.title ?? finalMockupPhoto.id}" fetch returned empty data — skipping`)
+        continue
+      }
 
-    // ── Fetch the base mockup photo (needed for both paths) ───────────────
-    const mockupResponse = await axios.get(`${PAYLOAD_API}${finalMockupPhoto.photo.url}`, { responseType: "arraybuffer" })
-    const rawData        = mockupResponse.data
-    const mockupBuffer   = Buffer.isBuffer(rawData) ? rawData
-      : Buffer.from(rawData instanceof ArrayBuffer ? rawData : Object.values(rawData as any))
-    if (mockupBuffer.length < 100) return { ok: false, error: "Mockup photo fetch returned empty data." }
+      let result: string
 
-    let result: string
+      if (needsPixi) {
+        const areaDesign = finalMockupPhoto.area?.[0]?.design
 
-    if (needsPixi) {
-      console.log("[pixi-debug] entering pixi path")
-      console.log("[pixi-debug] finalMockupPhoto.area:", JSON.stringify(finalMockupPhoto?.area?.map((a: any) => ({
-        areaName: a.areaName,
-        designKeys: Object.keys(a.design ?? {}),
-        coordinateX: a.design?.coordinateX,
-        coordinateWidth: a.design?.coordinateWidth,
-        coordinateY: a.design?.coordinateY,
-        coordinateHeight: a.design?.coordinateHeight,
-      }))))
-      console.log("[pixi-debug] dispMaps count:", finalMockupPhoto?.dispMaps?.length ?? 0)
-      console.log("[pixi-debug] alpMasks count:", finalMockupPhoto?.alpMasks?.length ?? 0)
-      console.log("[pixi-debug] light count:", finalMockupPhoto?.light?.length ?? 0)
-      console.log("[pixi-debug] dispMapUrl will be:", finalMockupPhoto?.dispMaps?.[0]?.dispImg?.url ?? "NONE")
-      console.log("[pixi-debug] alpMaskUrl will be:", finalMockupPhoto?.alpMasks?.[0]?.maskImg?.url ?? "NONE")
-      console.log("[pixi-debug] lightUrl will be:", 
-        finalMockupPhoto?.light?.[0]?.overImage?.url ?? 
-        finalMockupPhoto?.light?.[0]?.photo?.url ?? 
-        finalMockupPhoto?.light?.[0]?.url ?? "NONE"
-      )
+        // coordinateX/Width/Y/Height describe which SLICE of the full wraparound
+        // design is visible in THIS camera-angle photo — a crop window into the
+        // SOURCE design, not an output placement box. Using them as a placement
+        // box (old code) meant every angle rendered the same full design.
+        const cropXFrac = areaDesign?.coordinateX      ?? 0
+        const cropWFrac = areaDesign?.coordinateWidth  ?? 1
+        const cropYFrac = areaDesign?.coordinateY      ?? 0
+        const cropHFrac = areaDesign?.coordinateHeight ?? 1
 
-      const areaDesign = finalMockupPhoto.area?.[0]?.design
-      const areaUV     = finalMockupPhoto.area?.[0]?.uvMap
+        const cropX = Math.min(dOrigW - 1, Math.max(0, Math.round(cropXFrac * dOrigW)))
+        const cropY = Math.min(dOrigH - 1, Math.max(0, Math.round(cropYFrac * dOrigH)))
+        const cropW = Math.min(dOrigW - cropX, Math.max(1, Math.round(cropWFrac * dOrigW)))
+        const cropH = Math.min(dOrigH - cropY, Math.max(1, Math.round(cropHFrac * dOrigH)))
 
-      // ── Horizontal: use design/UV coords (displacement map authored for these) ──
-      // UV map = 3D texture space, NOT canvas coords — always use design coords for placement
-      const hStart    = areaDesign?.coordinateX     ?? 0.29
-      const hSpan     = areaDesign?.coordinateWidth ?? 0.9
-      const printLeft  = Math.max(0, Math.round(hStart * outW))
-      const printRight = Math.min(outW, Math.round((hStart + hSpan) * outW))
-      const printWidth = Math.max(1, printRight - printLeft)
-
-      // ── Fetch alpha mask early to get vertical extent of mug surface ──
-      const alpMaskUrl = finalMockupPhoto.alpMasks?.[0]?.maskImg?.url
-      let mBuf: Buffer | null = null
-      let printTop    = Math.max(0, Math.round((areaDesign?.coordinateY      ?? 0.2) * outH))
-      let printHeight = Math.max(1, Math.round((areaDesign?.coordinateHeight ?? 0.6) * outH))
-
-      if (alpMaskUrl && typeof alpMaskUrl === 'string') {
+        let sourceSlice: Buffer
         try {
-          const r = await axios.get(`${PAYLOAD_API}${alpMaskUrl}`, { responseType: "arraybuffer" })
-          mBuf = Buffer.from(r.data instanceof ArrayBuffer ? r.data : Object.values(r.data as any))
+          sourceSlice = await sharp(designBuffer)
+            .extract({ left: cropX, top: cropY, width: cropW, height: cropH })
+            .toBuffer()
+        } catch (e) {
+          console.warn("[pixi-debug] design crop FAILED, using full design:", (e as any).message)
+          sourceSlice = designBuffer
+        }
 
-          const { data: maskPx } = await sharp(mBuf)
-            .resize(outW, outH).grayscale().raw().toBuffer({ resolveWithObject: true })
+        // Where that slice gets drawn on the OUTPUT canvas — taken from THIS
+        // photo's own alpha-mask bounding box on both axes (not just vertical).
+        const alpMaskUrl = finalMockupPhoto.alpMasks?.[0]?.maskImg?.url
+        let mBuf: Buffer | null = null
+        let printLeft   = Math.round(outW * 0.25)
+        let printTop    = Math.round(outH * 0.2)
+        let printWidth  = Math.round(outW * 0.5)
+        let printHeight = Math.round(outH * 0.6)
 
-          let minY = outH, maxY = 0
-          for (let y = 0; y < outH; y++) {
-            for (let x = 0; x < outW; x++) {
-              if (maskPx[y * outW + x] > 64) {
-                if (y < minY) minY = y
-                if (y > maxY) maxY = y
+        if (alpMaskUrl && typeof alpMaskUrl === 'string') {
+          try {
+            const r = await axios.get(`${PAYLOAD_API}${alpMaskUrl}`, { responseType: "arraybuffer" })
+            mBuf = Buffer.from(r.data instanceof ArrayBuffer ? r.data : Object.values(r.data as any))
+
+            const { data: maskPx } = await sharp(mBuf)
+              .resize(outW, outH).grayscale().raw().toBuffer({ resolveWithObject: true })
+
+            let minX = outW, maxX = 0, minY = outH, maxY = 0
+            for (let y = 0; y < outH; y++) {
+              for (let x = 0; x < outW; x++) {
+                if (maskPx[y * outW + x] > 64) {
+                  if (x < minX) minX = x
+                  if (x > maxX) maxX = x
+                  if (y < minY) minY = y
+                  if (y > maxY) maxY = y
+                }
               }
             }
-          }
-          if (maxY > minY) {
-            printTop    = Math.max(0, minY)
-            printHeight = Math.max(1, maxY - minY)
-          }
-          console.log(`[pixi-debug] mask vertical: top=${printTop} h=${printHeight}`)
-        } catch (e) { console.warn("[pixi-debug] alpMask bbox FAILED:", (e as any).message) }
-      }
+            if (maxX > minX && maxY > minY) {
+              printLeft   = minX
+              printTop    = minY
+              printWidth  = Math.max(1, maxX - minX)
+              printHeight = Math.max(1, maxY - minY)
+            }
+          } catch (e) { console.warn("[pixi-debug] alpMask bbox FAILED:", (e as any).message) }
+        }
 
-      console.log(`[pixi-debug] print area: left=${printLeft} top=${printTop} w=${printWidth} h=${printHeight} (of ${outW}x${outH})`)
+        const designForPrint = await sharp(sourceSlice)
+          .resize(printWidth, printHeight, { fit: 'cover', position: 'center' })
+          .ensureAlpha().png().toBuffer()
 
-      // ── Scale design — position 'left top' so boxes start at left, not center-cropped ──
-      const designForPrint = await sharp(designBuffer)
-        .resize(printWidth, printHeight, { fit: 'cover', position: 'left top' })
-        .ensureAlpha().png().toBuffer()
-
-      // ── Place design on full output canvas ──
-      let processedCanvas = await sharp({
-        create: { width: outW, height: outH, channels: 4,
-                  background: { r: 0, g: 0, b: 0, alpha: 0 } }
-      })
-      .composite([{ input: designForPrint, left: printLeft, top: printTop }])
-      .png().toBuffer()
-
-      // ── Displacement map ──
-      const dispMapEntry = finalMockupPhoto.dispMaps?.[0]
-      const dispMapUrl   = dispMapEntry?.dispImg?.url
-      const disint       = dispMapEntry?.disint ?? 0.5
-      const dispScale    = Math.round(disint * outW * 0.04)
-      console.log("[pixi-debug] dispMapUrl:", dispMapUrl, "dispScale:", dispScale)
-      if (dispMapUrl && typeof dispMapUrl === 'string') {
-        try {
-          const r    = await axios.get(`${PAYLOAD_API}${dispMapUrl}`, { responseType: "arraybuffer" })
-          const dBuf = Buffer.from(r.data instanceof ArrayBuffer ? r.data : Object.values(r.data as any))
-          processedCanvas = await applyDisplacementMap(processedCanvas, dBuf, dispScale)
-          console.log("[pixi-debug] displacement applied, scale:", dispScale)
-        } catch (e) { console.warn("[pixi-debug] dispMap FAILED:", (e as any).message) }
-      }
-
-      // ── Alpha mask (reuse already-fetched buffer) ──
-      if (mBuf) {
-        try {
-          processedCanvas = await applyAlphaMask(processedCanvas, mBuf)
-          console.log("[pixi-debug] alpha mask applied")
-        } catch (e) { console.warn("[pixi-debug] alpMask apply FAILED:", (e as any).message) }
-      }
-
-      // ── Composite onto mockup photo ──
-      const mockupResized = await sharp(mockupBuffer, { failOn: "none" })
-        .resize(outW, outH, { fit: "cover" }).ensureAlpha().png().toBuffer()
-
-      let withDesign = await sharp(mockupResized)
-        .composite([{ input: processedCanvas, left: 0, top: 0, blend: "over" }])
+        let processedCanvas = await sharp({
+          create: { width: outW, height: outH, channels: 4,
+                    background: { r: 0, g: 0, b: 0, alpha: 0 } }
+        })
+        .composite([{ input: designForPrint, left: printLeft, top: printTop }])
         .png().toBuffer()
 
-      // ── Light overlay ──
-      const lightUrl = finalMockupPhoto.light?.[0]?.overImage?.url
-                    ?? finalMockupPhoto.light?.[0]?.photo?.url
-                    ?? finalMockupPhoto.light?.[0]?.url
-      console.log("[pixi-debug] lightUrl:", lightUrl)
-      if (lightUrl && typeof lightUrl === 'string') {
+        const dispMapEntry = finalMockupPhoto.dispMaps?.[0]
+        const dispMapUrl   = dispMapEntry?.dispImg?.url
+        const disint       = dispMapEntry?.disint ?? 0.5
+        const dispScale    = Math.round(disint * outW * 0.04)
+        if (dispMapUrl && typeof dispMapUrl === 'string') {
+          try {
+            const r    = await axios.get(`${PAYLOAD_API}${dispMapUrl}`, { responseType: "arraybuffer" })
+            const dBuf = Buffer.from(r.data instanceof ArrayBuffer ? r.data : Object.values(r.data as any))
+            processedCanvas = await applyDisplacementMap(processedCanvas, dBuf, dispScale)
+          } catch (e) { console.warn("[pixi-debug] dispMap FAILED:", (e as any).message) }
+        }
+
+        if (mBuf) {
+          try {
+            processedCanvas = await applyAlphaMask(processedCanvas, mBuf)
+          } catch (e) { console.warn("[pixi-debug] alpMask apply FAILED:", (e as any).message) }
+        }
+
+        const mockupResized = await sharp(mockupBuffer, { failOn: "none" })
+          .resize(outW, outH, { fit: "cover" }).ensureAlpha().png().toBuffer()
+
+        let withDesign = await sharp(mockupResized)
+          .composite([{ input: processedCanvas, left: 0, top: 0, blend: "over" }])
+          .png().toBuffer()
+
+        const lightUrl = finalMockupPhoto.light?.[0]?.overImage?.url
+                      ?? finalMockupPhoto.light?.[0]?.photo?.url
+                      ?? finalMockupPhoto.light?.[0]?.url
+        if (lightUrl && typeof lightUrl === 'string') {
+          try {
+            const r    = await axios.get(`${PAYLOAD_API}${lightUrl}`, { responseType: "arraybuffer" })
+            const lBuf = Buffer.from(r.data instanceof ArrayBuffer ? r.data : Object.values(r.data as any))
+            const lightResized = await sharp(lBuf)
+              .resize(outW, outH, { fit: "cover" }).ensureAlpha().png().toBuffer()
+            withDesign = await sharp(withDesign)
+              .composite([{ input: lightResized, blend: "overlay", left: 0, top: 0 }])
+              .png().toBuffer()
+          } catch (e) { console.warn("[pixi-debug] light overlay FAILED:", (e as any).message) }
+        }
+
+        result = `data:image/webp;base64,${(await sharp(withDesign).webp({ quality: 85 }).toBuffer()).toString("base64")}`
+      } else {
+        console.log(`[generate_inline_mockup] DEBUG color="${args.color_name}" colorHex="${colorHex}" photo.photoColor="${finalMockupPhoto.photoColor}" photo.requiresColorMasking(raw)=${finalMockupPhoto.requiresColorMasking} photo.url="${finalMockupPhoto.photo?.url}"`)
         try {
-          const r    = await axios.get(`${PAYLOAD_API}${lightUrl}`, { responseType: "arraybuffer" })
-          const lBuf = Buffer.from(r.data instanceof ArrayBuffer ? r.data : Object.values(r.data as any))
-          const lightResized = await sharp(lBuf)
-            .resize(outW, outH, { fit: "cover" }).ensureAlpha().png().toBuffer()
-          withDesign = await sharp(withDesign)
-            .composite([{ input: lightResized, blend: "overlay", left: 0, top: 0 }])
-            .png().toBuffer()
-          console.log("[pixi-debug] light overlay applied")
-        } catch (e) { console.warn("[pixi-debug] light overlay FAILED:", (e as any).message) }
+          result = await compositeWithMockup({
+            mockupBuffer, designBuffer: designResized,
+            designLeft: Math.max(0, designLeft), designTop: Math.max(0, designTop),
+            colorHex,
+            requiresColorMasking: finalMockupPhoto.requiresColorMasking ?? (finalMockupPhoto.photoColor === "#00000000" || !finalMockupPhoto.photoColor),
+            outW, outH,
+          })
+        } catch (sharpErr: any) {
+          console.log(`[generate_inline_mockup] Sharp failed (${sharpErr.message}), solid color fallback`)
+          result = await compositeOnColor({ designBuffer: designResized, designLeft: Math.max(0, designLeft), designTop: Math.max(0, designTop), colorHex, outW, outH })
+        }
       }
 
-      result = `data:image/webp;base64,${(await sharp(withDesign).webp({ quality: 85 }).toBuffer()).toString("base64")}`
-      console.log("[pixi-debug] pixi render complete, result length:", result.length)
-    }else {
-      // ── Original flat composite path (shirts, hoodies, posters, etc.) ──
-      try {
-        result = await compositeWithMockup({
-          mockupBuffer, designBuffer: designResized,
-          designLeft: Math.max(0, designLeft), designTop: Math.max(0, designTop),
-          colorHex,
-          requiresColorMasking: finalMockupPhoto.requiresColorMasking ?? (finalMockupPhoto.photoColor === "#00000000"),
-          outW, outH,
-        })
-      } catch (sharpErr: any) {
-        console.log(`[generate_inline_mockup] Sharp failed (${sharpErr.message}), solid color fallback`)
-        result = await compositeOnColor({ designBuffer: designResized, designLeft: Math.max(0, designLeft), designTop: Math.max(0, designTop), colorHex, outW, outH })
-      }
+      renderedMockups.push({ preview_base64: result, title: finalMockupPhoto.title, photo_id: finalMockupPhoto.id })
     }
 
-    return { ok: true, data: { preview_base64: result, render_type: "MOCKUP_PREVIEW", area: areaName, color_hex: colorHex, ...echoArgs } }
+    if (!renderedMockups.length) {
+      return { ok: false, error: "Could not render any mockup photo for this area/color." }
+    }
+
+    return {
+      ok: true,
+      data: {
+        mockups:        renderedMockups,                      // NEW — one entry per camera angle
+        preview_base64: renderedMockups[0].preview_base64,    // back-compat — first photo
+        render_type:    "MOCKUP_PREVIEW",
+        area: areaName, color_hex: colorHex, ...echoArgs,
+      },
+    }
   } catch (err: any) {
     console.error("[generate_inline_mockup]", err)
     return { ok: false, error: `Mockup generation failed: ${err.message}` }
@@ -2459,8 +2389,12 @@ export async function handleCreateProduct(
       ]
     : [{ title: "Size", values: sizes }]
 
-  // colorsToProcess: at least one entry so we always get size variants
-  const colorsToProcess = selectedColors.length > 0 ? selectedColors : [{ name: "", hex: "#ffffff" }]
+  // colorsToProcess: at least one entry so we always get size variants.
+  // Dedupe by name — if the caller passed the same color twice (duplicate
+  // color_names, or a duplicate mockup_session_ids run), every image and
+  // variant for that color would otherwise be generated twice.
+  const colorsToProcess = (selectedColors.length > 0 ? selectedColors : [{ name: "", hex: "#ffffff" }])
+    .filter((c, idx, arr) => arr.findIndex(x => x.name.toLowerCase() === c.name.toLowerCase()) === idx)
 
   const variants: any[] = []
   for (const color of colorsToProcess) {
@@ -2573,10 +2507,10 @@ export async function handleCreateProduct(
     })
   }
   if (productDetails.length === 0) {
-    if (blank?.materials?.material) productDetails.push(blank.materials.material)
-    if (blank?.materials?.fabricWeight)      productDetails.push(`${blank.materials.gsm} GSM`)
-    if (blank?.materials?.quality)  productDetails.push(blank.materials.quality)
-    if (blank?.materials?.type)     productDetails.push(blank.materials.type)
+    if (blank?.materials?.primary)      productDetails.push(blank.materials.primary)
+    if (blank?.materials?.fabricWeight) productDetails.push(`${blank.materials.fabricWeight} GSM`)
+    if (blank?.materials?.construction) productDetails.push(blank.materials.construction)
+    if (blank?.materials?.efabType)     productDetails.push(blank.materials.efabType)
   }
   if (productDetails.length > 0) {
     productMetadata.product_details = JSON.stringify(productDetails)
@@ -2606,7 +2540,7 @@ export async function handleCreateProduct(
         products: [{
           title:          cleanTitle,
           handle,
-          description:    description ?? undefined,
+          description:    description ?? `<p>${cleanTitle} — custom ${blank.productType ?? "product"} from JUNOONI.</p>`,
           status:         "draft",
           discountable:   true,
           origin_country: "IN",
@@ -2615,7 +2549,7 @@ export async function handleCreateProduct(
           ...(blank?.physicalDimensions?.widthInches  ? { width:  parseInt(blank.physicalDimensions.widthInches)  } : {}),
           ...(blank?.physicalDimensions?.heightInches ? { height: parseInt(blank.physicalDimensions.heightInches) } : {}),
           ...(blank?.HSNCode             ? { hs_code:  blank.HSNCode }                    : {}),
-          ...(blank?.materials?.material ? { material: blank.materials.material }         : {}),
+          ...(blank?.materials?.primary ? { material: blank.materials.primary }         : {}),
           ...(blank?.shippingInfo?.shippingProfileID
             ? { shipping_profile_id: blank.shippingInfo.shippingProfileID } : {}),
           options:        productOptions,
@@ -2631,11 +2565,11 @@ export async function handleCreateProduct(
     return { ok: false, error: `Product creation failed: ${err.message}` }
   }
 
-  // ── 6. Generate & upload images per color ─────────────────────────────────
+    // ── 6. Generate & upload images per color ─────────────────────────────────
   // Helper: find the right mockup photo for a given area + hex color
   const allMockupPhotos: any[] = tech?.mockupPhotos ?? []
 
-  function findPhoto(photos: any[], areaTarget: string, hexColor: string): any {
+  function findPhoto(photos: any[], areaTarget: string, hexColor: string, exclude: Set<string>): any {
     const colorLower = hexColor.toLowerCase()
     const areaNorm   = areaTarget.toLowerCase().replace(/[_-]/g, "")
     const bounded    = (a: string, b: string) =>
@@ -2646,18 +2580,26 @@ export async function handleCreateProduct(
     const pool = photos.filter(p => {
       const va = (p.viewAngle ?? "").toLowerCase().replace(/[_-]/g, "")
       const an = (p.area?.[0]?.areaName ?? "").toLowerCase().replace(/[_-]/g, "")
-      return bounded(va, areaNorm) || bounded(an, areaNorm)
+      return (bounded(va, areaNorm) || bounded(an, areaNorm)) && !exclude.has(p.id)
     })
-    const src = pool.length > 0 ? pool : photos
+    if (!pool.length) return null
     return (
-      src.find((p: any) => p.photoColor?.toLowerCase() === colorLower) ??
-      src.find((p: any) => p.photoColor === "#00000000" || !p.photoColor) ??
-      src[0] ?? null
+      pool.find((p: any) => p.photoColor?.toLowerCase() === colorLower) ??
+      pool.find((p: any) => p.photoColor === "#00000000" || !p.photoColor) ??
+      pool[0] ?? null
     )
   }
 
-  // Build ordered image list across all colors
-  // Per color: front-design-mockup (from session) + back + left + right (tinted garment)
+  // Areas this specific blank actually has photos for (besides front),
+  // derived from the CMS data instead of assumed.
+  const getPhotoArea = (photo: any): string =>
+    (photo.area?.[0]?.areaName?.toLowerCase().trim() ||
+     photo.viewAngle?.toLowerCase().trim() ||
+     "unknown").replace(/_/g, "").replace(/-/g, "")
+
+  const extraAreas = [...new Set(allMockupPhotos.map(getPhotoArea))]
+    .filter(a => a !== "unknown" && a !== "front" && !a.startsWith("front"))
+
   const imagesToUpload: Array<{
     filename: string; mimeType: string; content: string; access: "public"
   }> = []
@@ -2668,8 +2610,6 @@ export async function handleCreateProduct(
       .replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "")
     const { r, g, b } = hexToRgb(color.hex)
 
-    // ── Which stored mockup belongs to this colour + print area ──────────────
-    // generate_mockup stores the area with each session ("front", "Back", "left_sleeves"…)
     const normArea = (a: any) => String(a ?? "front").toLowerCase().replace(/[_\-\s]/g, "")
     const AREA_ALIASES: Record<string, string[]> = {
       front: ["front"],
@@ -2680,14 +2620,18 @@ export async function handleCreateProduct(
     const sessionsForColor = allSessionIds.filter(sid =>
       (getMockupColorName(sid) ?? "").toLowerCase() === color.name.toLowerCase()
     )
-    const designedSessionFor = (area: string): string | undefined => {
+    // Returns EVERY stored session for this color+area, not just one — a single
+    // generate_mockup call can legitimately return more than one camera angle
+    // for the same area, and all of them need to reach the product. The
+    // explicitly-approved session is ordered first, but any other session the
+    // registry still has for this color+area is included too, not dropped.
+    const designedSessionsFor = (area: string): string[] => {
       const wanted = AREA_ALIASES[area] ?? [normArea(area)]
       const matches = (sid: string) => wanted.includes(normArea(getMockupArea(sid) ?? "front"))
-      // Prefer the IDs Claude passed (approved), else the newest generated one
-      const explicit = explicitSessionIds.filter(sid => sessionsForColor.includes(sid) && matches(sid))
-      if (explicit.length) return explicit[explicit.length - 1]
-      const any = sessionsForColor.filter(matches)
-      return any[any.length - 1]
+      const all      = sessionsForColor.filter(matches)
+      const explicit = all.filter(sid => explicitSessionIds.includes(sid))
+      const rest     = all.filter(sid => !explicitSessionIds.includes(sid))
+      return [...explicit, ...rest]
     }
     const usedSessions = new Set<string>()
     const pushDesignMockup = (sid: string, label: string): boolean => {
@@ -2707,26 +2651,31 @@ export async function handleCreateProduct(
       return true
     }
 
-    // (i) Front design mockup
-    const frontSession =
-      designedSessionFor("front") ??
-      (ci === 0 && allSessionIds.length === 1 ? allSessionIds[0] : undefined)
-    if (frontSession) {
-      try { pushDesignMockup(frontSession, "front") }
+    // (i) Front design mockup(s) — every camera angle generated for front
+    const frontSessions = designedSessionsFor("front").length
+      ? designedSessionsFor("front")
+      : (ci === 0 && allSessionIds.length === 1 ? [allSessionIds[0]] : [])
+    frontSessions.forEach((sid, idx) => {
+      try { pushDesignMockup(sid, frontSessions.length > 1 ? `front-${idx + 1}` : "front") }
       catch (e: any) { console.warn(`[handleCreateProduct] ${color.name} front mockup read failed (non-fatal):`, e.message) }
-    }
+    })
 
-    // (ii) Back, left, right — DESIGNED mockup if the creator designed that area,
-    //      otherwise the plain garment photo (tinted if needed) as before
-    for (const area of ["back", "left", "right"] as const) {
-      const designed = designedSessionFor(area)
-      if (designed && !usedSessions.has(designed)) {
-        try { if (pushDesignMockup(designed, area)) continue }
-        catch (e: any) { console.warn(`[handleCreateProduct] ${color.name} ${area} design mockup failed, using plain photo:`, e.message) }
+    // (ii) Every other real camera angle this blank has — ALL designed mockups
+    //      for that area if designed, otherwise the plain garment photo.
+    const usedPhotoIds = new Set<string>()
+    for (const area of extraAreas) {
+      const designedList = designedSessionsFor(area).filter(sid => !usedSessions.has(sid))
+      if (designedList.length) {
+        designedList.forEach((sid, idx) => {
+          try { pushDesignMockup(sid, designedList.length > 1 ? `${area}-${idx + 1}` : area) }
+          catch (e: any) { console.warn(`[handleCreateProduct] ${color.name} ${area} design mockup failed, using plain photo:`, e.message) }
+        })
+        continue
       }
 
-      const photo = findPhoto(allMockupPhotos, area, color.hex)
+      const photo = findPhoto(allMockupPhotos, area, color.hex, usedPhotoIds)
       if (!photo?.photo?.url) continue
+      usedPhotoIds.add(photo.id)
 
       try {
         const resp = await axios.get(

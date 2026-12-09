@@ -165,7 +165,7 @@ function draw(){
   h += '<div class="head">'
   h += B.image ? '<img class="thumb" src="' + esc(B.image) + '" alt="">' : '<div class="thumb ph">👕</div>'
   h += '<div><div class="title">' + esc(B.name) + '</div>'
-  h += '<div class="meta">' + esc(B.product_type || '') + (S.tech ? ' · ' + esc(S.tech.name) : '') + '</div>'
+  h += '<div class="meta">' + esc(B.product_type || '') + (S.tech ? ' · ' + esc(S.tech.name).toUpperCase() : '') + '</div>'
   h += '<span class="cost">Base cost ' + inr(B.base_cost) + '</span></div></div>'
 
   // colours
@@ -190,10 +190,10 @@ function draw(){
 
   // technology (only if more than one)
   if(techs.length > 1){
-    h += sec('Print technology', S.tech ? S.tech.name : 'Pick one', !!S.tech)
+    h += sec('Print technology', S.tech ? S.tech.name.toUpperCase() : 'Pick one', !!S.tech)
     h += '<div class="seg pick">'
     techs.forEach(function(t, i){
-      h += '<button class="' + (S.tech && S.tech.id === t.id ? 'on' : '') + '" data-k="tech" data-i="' + i + '">' + esc(t.name) + '</button>'
+      h += '<button class="' + (S.tech && S.tech.id === t.id ? 'on' : '') + '" data-k="tech" data-i="' + i + '">' + esc(t.name).toUpperCase() + '</button>'
     })
     h += '</div></div>'
   }

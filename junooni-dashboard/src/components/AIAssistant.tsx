@@ -85,7 +85,11 @@ interface CreatedProduct {
 }
 
 type TicketState = "idle" | "confirm" | "collect" | "sending"
-interface Props { vendorId: string }
+interface Props {
+  vendorId:       string
+  vendorPlan?:    string
+  totalProducts?: number
+}
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -98,6 +102,14 @@ const UPLOAD_URL = import.meta.env.VITE_MEDUSA_BACKEND_URL
 : "http://localhost:9000/vendors/uploads"
 
 const BRAND = "#E8621A"
+
+const PLAN_LIMITS: Record<string, number | null> = {
+  free: 30,
+  starter: 50,
+  growth: null,
+  pro: null,
+  enterprise: null,
+}
 
 // ── Mockup pre-upload helper ──────────────────────────────────────────────────
 // Converts a base64 PNG to a Blob, uploads it to /vendors/uploads,
@@ -179,6 +191,26 @@ const SUPPORT_TRIGGERS = [
 
 function detectsSupportIntent(msg: string) {
   return SUPPORT_TRIGGERS.some(t => msg.toLowerCase().includes(t))
+}
+
+const CREATE_PRODUCT_TRIGGERS = [
+  "create a product", "create another product", "create product",
+  "make a product", "add a product", "new product", "design a product",
+  "start a product", "build a product", "another product",
+  "naya product", "product banao", "product banana hai",
+]
+
+// Known blank/product nouns — covers "create a hoodie", "make a tote bag", etc.
+// where the person names the item instead of saying the word "product".
+const PRODUCT_NOUN_PATTERN =
+  /\b(product|hoodie|hoody|t-?shirt|tee|shirt|sweatshirt|jacket|mug|cup|bottle|cap|hat|bag|tote|case|cover|sticker|poster|pillow|cushion|frame|notebook|diary|keychain|mask|hat)\b/i
+
+const CREATE_VERB_PATTERN = /\b(create|make|design|build|add|start|sell|list)\b/i
+
+function detectsCreateProductIntent(msg: string) {
+  const lower = msg.trim().toLowerCase()
+  if (CREATE_PRODUCT_TRIGGERS.some(t => lower.includes(t))) return true
+  return CREATE_VERB_PATTERN.test(lower) && PRODUCT_NOUN_PATTERN.test(lower)
 }
 function isYes(msg: string) {
   return ["yes","y","haan","ha","han","haa","ok","okay","sure","yeah","yep"].includes(msg.trim().toLowerCase())
@@ -1123,8 +1155,11 @@ function JuniCanvasEditModal({
 
 // ── Main Component ────────────────────────────────────────────────────────────
 
-export default function AIAssistant({ vendorId }: Props) {
+export default function AIAssistant({ vendorId, vendorPlan: vendorPlanProp, totalProducts: totalProductsProp }: Props) {
   const [open, setOpen]         = useState(false)
+  const [vendorPlan, setVendorPlan]       = useState<string>(vendorPlanProp ?? "free")
+  const [totalProducts, setTotalProducts] = useState<number>(totalProductsProp ?? 0)
+  const [planLoading, setPlanLoading]     = useState<boolean>(vendorPlanProp === undefined || totalProductsProp === undefined)
   const [editorOpen, setEditorOpen]         = useState(false)
   const [editorBlankData, setEditorBlankData] = useState<PayloadProductData | null>(null)
   const [messages, setMessages] = useState<Message[]>([{
@@ -1151,6 +1186,39 @@ export default function AIAssistant({ vendorId }: Props) {
       setTimeout(() => inputRef.current?.focus(), 100)
     }
   }, [messages, loading, open])
+
+    // Expose a global opener so other components (e.g. Help Center's "Start Chat") can open JUNI
+  useEffect(() => {
+    ;(window as any).openJuni = () => setOpen(true)
+    return () => { delete (window as any).openJuni }
+  }, [])
+
+  // ── Plan + product count — needed to gate product creation at the limit ──
+  useEffect(() => {
+    if (vendorPlanProp !== undefined && totalProductsProp !== undefined) return
+    const fetchPlanInfo = async () => {
+      const token = localStorage.getItem("vendorToken") ?? ""
+      try {
+        const [vendorRes, productsRes] = await Promise.all([
+          fetch(`${API_URL.replace('/vendors/ai-assistant','')}/vendors/me`,       { headers: { Authorization: `Bearer ${token}` } }),
+          fetch(`${API_URL.replace('/vendors/ai-assistant','')}/vendors/products`, { headers: { Authorization: `Bearer ${token}` } }),
+        ])
+        if (vendorRes.ok)   setVendorPlan((await vendorRes.json()).vendor?.plan ?? "free")
+        if (productsRes.ok) setTotalProducts((await productsRes.json()).products?.length ?? 0)
+      } catch (err) {
+        console.warn("[JUNI] Failed to fetch plan info:", err)
+      } finally {
+        setPlanLoading(false)
+      }
+    }
+    fetchPlanInfo()
+  }, [vendorId])
+
+  const planKey          = vendorPlan.toLowerCase()
+  const planLimit        = PLAN_LIMITS[planKey] ?? null
+  const isAtProductLimit = !planLoading && planLimit !== null && totalProducts >= planLimit
+  const planLabel        = planKey.charAt(0).toUpperCase() + planKey.slice(1)
+  const nextPlanLabel    = planKey === "free" ? "Starter" : "Growth"
 
   const addAssistantMessage = (content: string, extra?: Partial<Message>) => {
   const markers    = parseMessageMarkers(content)
@@ -1349,6 +1417,7 @@ export default function AIAssistant({ vendorId }: Props) {
           dashboard_url: rd.dashboard_url,
           variant_count: rd.variant_count,
         }
+        setTotalProducts(prev => prev + 1)
       }
     }
 
@@ -1586,6 +1655,15 @@ export default function AIAssistant({ vendorId }: Props) {
     setInput(""); setLoading(true); setActiveTool(undefined)
     const newMessages = [...messages, { role:"user" as const, content: userText }]
     setMessages(newMessages)
+
+    // ── Plan limit gate — block starting a new product when at the limit ──
+    if (isAtProductLimit && detectsCreateProductIntent(userText) && !productSessionRef.current.blankId) {
+      addAssistantMessage(
+        `You've reached your limit on the current plan. Upgrade to add more products.`
+      )
+      setLoading(false)
+      return
+    }
 
     try {
       // ── Title interception — frontend captures title, never trusts Gemini ──

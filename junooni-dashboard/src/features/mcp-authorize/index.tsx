@@ -5,6 +5,9 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import JUNOONI_LOGO from "@/assets/junooni_logo_brand_color.png"
+import junooniicon from "@/assets/junooni-favicon.png"
+import claudeicon from "@/assets/claude-icon.png"
+import chatgpticon from "@/assets/chatgpt.png"
 
 const API = import.meta.env.VITE_MEDUSA_BACKEND_URL ?? "https://api.junooni.com"
 
@@ -13,7 +16,18 @@ const API = import.meta.env.VITE_MEDUSA_BACKEND_URL ?? "https://api.junooni.com"
  * support. Leave the array empty to allow any https:// host (not recommended).
  * http://localhost is always allowed for local development.
  */
-const ALLOWED_REDIRECT_HOSTS: string[] = ["claude.ai", "claude.com"]
+const ALLOWED_REDIRECT_HOSTS: string[] = ["claude.ai", "claude.com", "chatgpt.com"]
+
+const CLIENT_LABELS_BY_HOST: Record<string, string> = {
+  "claude.ai": "Claude",
+  "claude.com": "Claude",
+  "chatgpt.com": "ChatGPT",
+}
+
+const CLIENT_ICON_BY_LABEL: Record<string, string> = {
+  Claude: claudeicon,
+  ChatGPT: chatgpticon,
+}
 
 function isAllowedRedirect(uri: string): boolean {
   try {
@@ -72,8 +86,8 @@ const CheckIcon = () => <Icon><path d="M20 6 9 17l-5-5" /></Icon>
 const PlusIcon = () => <Icon><path d="M12 5v14M5 12h14" /></Icon>
 const XIcon = () => <Icon><path d="M18 6 6 18M6 6l12 12" /></Icon>
 const LockIcon = () => <Icon><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></Icon>
-const StoreIcon = () => <Icon className="h-6 w-6"><path d="M3 9l1.5-5h15L21 9" /><path d="M4 9v11h16V9" /><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0" /></Icon>
-const SparkIcon = () => <Icon className="h-6 w-6"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18" /></Icon>
+// const StoreIcon = () => <Icon className="h-6 w-6"><path d="M3 9l1.5-5h15L21 9" /><path d="M4 9v11h16V9" /><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0" /></Icon>
+// const SparkIcon = () => <Icon className="h-6 w-6"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18" /></Icon>
 const Spinner = () => (
   <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity={0.25} strokeWidth={3} />
@@ -137,9 +151,15 @@ export default function McpAuthorizePage() {
   const scopes = (params.get("scope") ?? "read").split(/[\s,]+/).filter(Boolean)
   const wantsWrite = scopes.includes("write")
 
-  const clientLabel = clientId === "claude" ? "Claude" : clientId
-  const redirectValid = isAllowedRedirect(redirectUri)
+ const redirectValid = isAllowedRedirect(redirectUri)
   const redirectHost = redirectValid ? new URL(redirectUri).host : ""
+  const clientLabel =
+    (redirectValid &&
+      Object.entries(CLIENT_LABELS_BY_HOST).find(
+        ([host]) => redirectHost === host || redirectHost.endsWith(`.${host}`)
+      )?.[1]) ||
+    clientId
+  const clientIconSrc = CLIENT_ICON_BY_LABEL[clientLabel] ?? claudeicon
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -231,16 +251,16 @@ export default function McpAuthorizePage() {
     <Shell>
       {/* Connection graphic */}
       <div className="mb-6 flex items-center justify-center gap-3" aria-hidden="true">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-[#e8621a]">
-          <StoreIcon />
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#ece7e0] bg-white p-2.5">
+          <img src={junooniicon} alt="" className="h-full w-full object-contain" />
         </div>
         <div className="flex items-center gap-1.5 text-gray-300">
           <span className="h-px w-6 border-t border-dashed border-gray-300" />
           <LockIcon />
           <span className="h-px w-6 border-t border-dashed border-gray-300" />
         </div>
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gray-100 text-gray-700">
-          <SparkIcon />
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#ece7e0] bg-white p-2.5">
+          <img src={clientIconSrc} alt="" className="h-full w-full object-contain" />
         </div>
       </div>
 

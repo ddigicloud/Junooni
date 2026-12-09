@@ -49,6 +49,54 @@ const CORS = {
   "ngrok-skip-browser-warning":    "true",
 }
 
+// ─── Plan / product-limit gate ───────────────────────────────────────────────
+// Mirrors PLAN_LIMITS in the Products page + chat AI assistant — keep all three in sync.
+const PLAN_LIMITS: Record<string, number | null> = {
+  free: 30,
+  starter: 50,
+  growth: null,
+  pro: null,
+  enterprise: null,
+}
+
+async function checkProductLimit(scope: any, vendorId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const vendor   = await getVendorContext(scope, vendorId)
+    const overview = await handleTool("get_store_overview", {}, vendor)
+    if (!overview?.ok) {
+      console.warn(`[MCP] product limit check: get_store_overview not ok for vendor=${vendorId}, failing open. error=${overview?.error}`)
+      return { ok: true }
+    }
+    const planKey = String(overview.data?.membership_plan ?? "free").toLowerCase()
+    const limit   = PLAN_LIMITS[planKey] ?? null
+    if (limit === null) return { ok: true }
+
+    // Count ALL products (any status), matching the Products page's
+    // GET /vendors/products total — NOT get_store_overview's
+    // products_published, which only counts published ones and
+    // undercounts drafts. vendorId here is the vendor's own id (same
+    // id getVendorContext/get_store_overview already use successfully),
+    // so query the vendor entity directly rather than via vendor_admin
+    // (which is keyed by the admin actor's id, a different record).
+    const query = scope.resolve(ContainerRegistrationKeys.QUERY)
+    const { data: [vendorRecord] } = await query.graph({
+      entity:  "vendor",
+      fields:  ["products.id"],
+      filters: { id: [vendorId] },
+    })
+    const count = vendorRecord?.products?.length ?? 0
+
+    console.log(`[MCP] product limit check vendor=${vendorId} plan="${planKey}" limit=${limit} count=${count} (all statuses)`)
+    if (count >= limit) {
+      return { ok: false, error: "You've reached your limit on the current plan. Upgrade to add more products." }
+    }
+    return { ok: true }
+  } catch (e: any) {
+    console.error("[MCP] product limit check threw (failing open):", e)
+    return { ok: true }
+  }
+}
+
 // ─── Tool schemas (MCP inputSchema format) ────────────────────────────────────
 
 // ── Create-product flow state (per vendor, in-memory, 2h TTL) ────────────────
@@ -845,9 +893,12 @@ function formatToolResult(name: string, result: any): string {
 
     // ── Generate mockup ─────────────────────────────────────────────────────
     case "generate_mockup": {
+      const ids: string[] = d.mockup_session_ids ?? (d.mockup_session_id ? [d.mockup_session_id] : [])
       return [
-        `Mockup generated — color: ${d.color_name ?? ""}, area: ${d.area ?? "front"}, mockup_session_id: ${d.mockup_session_id ?? ""}`,
-        `If more colours/areas are still pending, generate them now. When ALL are done, call review_mockups once with every mockup_session_id. ` +
+        ids.length > 1
+          ? `Mockup generated — color: ${d.color_name ?? ""}, area: ${d.area ?? "front"}. This produced ${ids.length} mockup images (different camera angles for the same area/color) — mockup_session_ids: ${ids.join(", ")}`
+          : `Mockup generated — color: ${d.color_name ?? ""}, area: ${d.area ?? "front"}, mockup_session_id: ${ids[0] ?? ""}`,
+        `Collect EVERY session ID returned by EACH call — a single call can return more than one. If more colours/areas are still pending, generate them now. When ALL are done, call review_mockups once with every mockup_session_id collected so far. ` +
         `Do not show this image, a table or the session IDs to the creator.`,
       ].join("\n")
     }
@@ -1249,13 +1300,19 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       console.log(`[MCP] store tool done: ${toolName} ok=${rawResult?.ok}`)
 
     } else if (toolName === "search_blanks") {
-      console.log(`[MCP] search_blanks query="${toolArgs.query}"`)
-      rawResult = await handleSearchBlanks({
-        query:         toolArgs.query,
-        limit:         toolArgs.limit ?? 50,
-        inline_images: true,
-      })
-      console.log(`[MCP] search_blanks done ok=${rawResult?.ok}`)
+      const limitCheck = await checkProductLimit(req.scope, vendorId)
+      if (!limitCheck.ok) {
+        console.log(`[MCP] search_blanks blocked — product limit reached for vendor=${vendorId}`)
+        rawResult = limitCheck
+      } else {
+        console.log(`[MCP] search_blanks query="${toolArgs.query}"`)
+        rawResult = await handleSearchBlanks({
+          query:         toolArgs.query,
+          limit:         toolArgs.limit ?? 50,
+          inline_images: true,
+        })
+        console.log(`[MCP] search_blanks done ok=${rawResult?.ok}`)
+      }
 
     } else if (toolName === "get_blank_details") {
       console.log(`[MCP] get_blank_details blank_id=${toolArgs.blank_id}`)
@@ -1317,50 +1374,55 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
         area:               toolArgs.area ?? "front",
         position:           toolArgs.position ?? "center",
       })
-      console.log(`[MCP] generate_mockup done ok=${rawResult?.ok} hasBase64=${!!rawResult?.data?.preview_base64}`)
+      console.log(`[MCP] generate_mockup done ok=${rawResult?.ok} count=${rawResult?.data?.mockups?.length ?? 0}`)
 
-      // Store result so create_product can reference it, and upload for public URL
-      if (rawResult.ok && rawResult.data?.preview_base64) {
-        const b64url   = rawResult.data.preview_base64 as string
-        const sid      = storeMockupPreview(vendorId, b64url, toolArgs.area, toolArgs.color_name, toolArgs.color_hex)
-        rawResult.data.mockup_session_id = sid
-        console.log(`[MCP] generate_mockup — mockup stored sid=${sid}`)
+      // Store EVERY rendered photo — a single area/color can have more than one
+      // (e.g. different camera angles) and none of them should be dropped.
+      if (rawResult.ok && rawResult.data?.mockups?.length) {
+        const sids: string[] = []
+        for (const mockup of rawResult.data.mockups as Array<{ preview_base64: string; title?: string }>) {
+          const b64url = mockup.preview_base64
+          const sid    = storeMockupPreview(vendorId, b64url, toolArgs.area, toolArgs.color_name, toolArgs.color_hex)
+          sids.push(sid)
+          console.log(`[MCP] generate_mockup — mockup stored sid=${sid} title=${mockup.title ?? ""}`)
 
-        // Upload to file storage → public URL so Claude can render it inline
-        if (b64url.startsWith("data:")) {
-          try {
-            const [header, b64] = b64url.split(",")
-            const mimeType = header.replace("data:", "").replace(";base64", "")
-            const ext      = mimeType.split("/")[1]?.split("+")[0] ?? "webp"
+          // Upload to file storage → public URL so Claude can render it inline
+          if (b64url.startsWith("data:")) {
+            try {
+              const [header, b64] = b64url.split(",")
+              const mimeType = header.replace("data:", "").replace(";base64", "")
+              const ext      = mimeType.split("/")[1]?.split("+")[0] ?? "webp"
 
-            console.log(`[MCP] generate_mockup — uploading preview to file storage, mimeType=${mimeType} b64len=${b64.length}`)
-            const { result: uploaded } = await uploadFilesWorkflow(req.scope).run({
-              input: {
-                files: [{
-                  filename: `mockup-preview-${sid}.${ext}`,
-                  mimeType,
-                  content:  b64,
-                  access:   "public",
-                }]
-              }
-            })
-            const previewUrl = (uploaded as any)?.[0]?.url
-            if (previewUrl) {
-              rawResult.data.preview_url = previewUrl
-              console.log(`[MCP] generate_mockup — preview uploaded → ${previewUrl}`)
-            } else {
-              console.warn(`[MCP] generate_mockup — uploadFilesWorkflow returned no URL`)
+              const { result: uploaded } = await uploadFilesWorkflow(req.scope).run({
+                input: {
+                  files: [{
+                    filename: `mockup-preview-${sid}.${ext}`,
+                    mimeType,
+                    content:  b64,
+                    access:   "public",
+                  }]
+                }
+              })
+              const previewUrl = (uploaded as any)?.[0]?.url
+              if (previewUrl) console.log(`[MCP] generate_mockup — preview uploaded → ${previewUrl}`)
+            } catch (uploadErr: any) {
+              console.warn("[MCP] mockup preview upload failed (non-fatal):", uploadErr.message)
             }
-          } catch (uploadErr: any) {
-            console.warn("[MCP] mockup preview upload failed (non-fatal):", uploadErr.message)
           }
         }
+        rawResult.data.mockup_session_id  = sids[0]   // back-compat — first photo
+        rawResult.data.mockup_session_ids = sids       // NEW — every photo from this call
       }
 
     } else if (toolName === "create_product") {
       console.log(`[MCP] create_product title="${toolArgs.title}" blank_id=${toolArgs.blank_id} colors=${JSON.stringify(toolArgs.color_names ?? toolArgs.color_name)}`)
+      const limitCheck = await checkProductLimit(req.scope, vendorId)
+      if (!limitCheck.ok) {
+        console.log(`[MCP] create_product blocked — product limit reached for vendor=${vendorId}`)
+        rawResult = limitCheck
+      }
       const flowForCreate = getFlow(vendorId)
-      if (flowForCreate?.choices) {
+      if (!rawResult && flowForCreate?.choices) {
         const missing = areasNeedingDesign(flowForCreate)
         if (missing.length) {
           rawResult = { ok: false, error: `No design chosen yet for: ${missing.join(", ")}. Call browse_gallery with area='${missing[0]}' first.` }
