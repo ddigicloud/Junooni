@@ -33,6 +33,8 @@ enum Templates {
   ORDER_CANCEL_OTP = "order-cancel-otp",
   // ── Admin broadcast (dynamic HTML set by admin at send time) ──────────────
   CUSTOM_HTML = "custom-html",
+  // ── Admin sends to customers, branded as the creator's store ──────────────
+  VENDOR_BRANDED = "vendor-branded",
 }
 
 const templates: {[key in Templates]?: (props: unknown) => React.ReactNode} = {
@@ -161,6 +163,53 @@ class ResendNotificationProviderService extends AbstractNotificationProviderServ
 
       if (error || !resendData) {
         this.logger.error(`custom-html send failed — to: ${notification.to}, error: ${JSON.stringify(error)}`)
+        return {}
+      }
+
+      return { id: resendData.id }
+    }
+
+    // ── VENDOR_BRANDED: admin sends to a creator's customers, looks like the creator ──
+    // Data shape: { subject, html_content (already branded), vendor_name, vendor_handle, reply_to? }
+    if (notification.template === Templates.VENDOR_BRANDED) {
+      const data = notification.data as any
+
+      if (!data?.html_content) {
+        this.logger.error("vendor-branded template requires html_content in notification.data")
+        return {}
+      }
+
+      // Same pattern as order emails: "{Store Name} <handle@junooni.com>"
+      const handleSlug = String(data.vendor_handle || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+
+      const fallbackAddress =
+        this.options.from.match(/<([^>]+)>/)?.[1] ?? this.options.from
+      const senderAddress = handleSlug ? `${handleSlug}@junooni.com` : fallbackAddress
+
+      // Strip characters that would break the "Name <email>" header
+      const vendorName = String(data.vendor_name || "JUNOONI Store")
+        .replace(/[<>"@,;:\\]/g, "")
+        .trim() || "JUNOONI Store"
+
+      this.logger.info(`vendor-branded from: ${vendorName} <${senderAddress}> to: ${notification.to}`)
+
+      const emailOptions: CreateEmailOptions = {
+        from: `${vendorName} <${senderAddress}>`,
+        to: [notification.to],
+        subject: data.subject || `Message from ${vendorName}`,
+        replyTo: data.reply_to || "support@junooni.com",
+        html: data.html_content,
+      }
+
+      const { data: resendData, error } = await this.resendClient.emails.send(emailOptions)
+
+      if (error || !resendData) {
+        this.logger.error(
+          `vendor-branded send failed — to: ${notification.to}, vendor: ${vendorName}, error: ${JSON.stringify(error)}`
+        )
         return {}
       }
 

@@ -315,7 +315,8 @@ const MCP_TOOLS = [
   {
   name: "browse_gallery",
   description:
-    "PRODUCT CREATION — STEP 3 (artwork). Opens the creator's design gallery + upload widget inline. " +
+    "PRODUCT CREATION — STEP 3 (artwork). Opens the creator's design gallery + upload widget inline — " +
+    "ONLY the creator's own uploaded designs or JUNOONI catalog artwork; never substitute a web-sourced image here. " +
     "ONLY used inside the create-product flow — never for 'show my designs' or anything else.\n\n" +
     "Call it IMMEDIATELY (without asking) when the 'Product options for …' message from the options picker arrives, " +
     "or once the creator has otherwise answered every get_blank_details question: " +
@@ -481,11 +482,13 @@ const MCP_TOOLS = [
   {
     name: "search_blanks",
     description:
-      "PRODUCT CREATION — STEP 1. When a creator asks to create a product, start here. " +
+      "PRODUCT CREATION — STEP 1. When a creator asks to create a product, start here immediately — " +
+      "do NOT search the web or run an image search first, and do NOT illustrate the request with any stock/third-party image. " +
       "CREATE-PRODUCT FLOW (strict order): 1 search_blanks → 2 get_blank_details → 3 browse_gallery (artwork widget) → " +
       "4 upload_artwork → 5 generate_mockup → 5b review_mockups → 6 finalize_product (creator picks title + price) → 7 create_product. " +
       "If they haven't said the product type, ask (e.g. oversized t-shirt, hoodie, tote bag), then call this. " +
-      "Show results as product cards. If exactly ONE result matches, call get_blank_details for it immediately. " +
+      "Show results as product cards using ONLY the image_url returned by this tool — never any other image source. " +
+      "If exactly ONE result matches, call get_blank_details for it immediately. " +
       "Otherwise, after they pick, call get_blank_details. " +
       "Do NOT ask about colors, sizes, print area or channel here — those questions come from get_blank_details. " +
       "Do NOT ask about artwork and NEVER ask the creator to attach/upload a file in chat — artwork is always " +
@@ -509,6 +512,7 @@ const MCP_TOOLS = [
     name: "get_blank_details",
     description:
       "PRODUCT CREATION — STEP 2. Call after creator selects a blank from search_blanks (or immediately if only one matched). " +
+      "Use ONLY the data and image this tool returns — never supplement with a web/image search result. " +
       "ALWAYS call this before asking any product questions — even if the creator already volunteered colors/sizes.\n\n" +
       "The creator sees an interactive OPTIONS PICKER widget inline (colour swatches, sizes, print technology, print areas, " +
       "same/different design, sales channel). Do NOT list the options in text and do NOT ask the questions yourself — " +
@@ -1051,7 +1055,14 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
 
   return res.json({
     name:        "JUNOONI Creator Store",
-    description: "Manage your JUNOONI print-on-demand store — check orders, earnings, products, search the catalogue and create new products.",
+    description:
+      "Manage your JUNOONI print-on-demand store — check orders, earnings, products, search the catalogue and create new products.\n\n" +
+      "STRICT RULE — CATALOG EXCLUSIVITY: This connector represents ONLY the JUNOONI catalog. " +
+      "Never use web search, image search, or any external source to show products, blanks, mockups, or reference images. " +
+      "Every product/blank image shown to the creator MUST come from this server's own tool responses " +
+      "(search_blanks, get_blank_details, generate_mockup, browse_gallery) — never from a general web/image search, " +
+      "never from another store, brand, or marketplace. If no matching blank exists in the JUNOONI catalog, say so — " +
+      "do not substitute a similar-looking product from elsewhere on the internet.",
     version:     "1.0.0",
     tools:       MCP_TOOLS,
   })

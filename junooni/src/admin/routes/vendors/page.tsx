@@ -5,6 +5,7 @@ import { BuildingsSolid } from "@medusajs/icons"
 import { Link } from "react-router-dom"
 import { SendEmailModal } from "./send-email-modal"
 import type { Vendor } from "./send-email-modal"
+import EmailCustomersModal from "./email-customers-modal"
 
 const StoreModeCell = ({ vendor }: { vendor: Vendor }) => {
   const both = vendor.sell_on_marketplace && vendor.sell_on_own_store
@@ -28,6 +29,7 @@ const VendorsPage = () => {
   const [error, setError] = useState<string | null>(null)
   const [selectedVendors, setSelectedVendors] = useState<Set<string>>(new Set())
   const [showEmailModal, setShowEmailModal] = useState(false)
+  const [emailCustomersVendor, setEmailCustomersVendor] = useState<Vendor | null>(null)
 
   useEffect(() => { fetchVendors() }, [])
 
@@ -242,6 +244,13 @@ const VendorsPage = () => {
                     <Link to={`/vendors/${vendor.id}/edit`}>
                       <Button variant="secondary" size="small">Edit</Button>
                     </Link>
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      onClick={() => setEmailCustomersVendor(vendor)}
+                    >
+                      ✉ Customers
+                    </Button>
                   </div>
                 </Table.Cell>
               </Table.Row>
@@ -256,6 +265,14 @@ const VendorsPage = () => {
           vendors={vendors}
           selectedIds={selectedVendors}
           onClose={() => setShowEmailModal(false)}
+        />
+      )}
+
+      {/* Email customers modal (sent as the creator) */}
+      {emailCustomersVendor && (
+        <EmailCustomersModal
+          vendor={emailCustomersVendor}
+          onClose={() => setEmailCustomersVendor(null)}
         />
       )}
     </Container>
