@@ -107,7 +107,7 @@ function OrderPlacedEmailComponent({ order, storeLogo, storeName, storePrimaryCo
                         <td style={{ verticalAlign: 'middle', paddingRight: '12px' }}>
                           <Img 
                             src={shortLogoUrl}
-                            alt="Junooni"
+                            alt="JUNOONI"
                             width="40"
                             height="40"
                           />
@@ -116,7 +116,7 @@ function OrderPlacedEmailComponent({ order, storeLogo, storeName, storePrimaryCo
                         <td style={{ verticalAlign: 'middle' }}>
                           <Img 
                             src={fullLogoUrl}
-                            alt="Junooni"
+                            alt="JUNOONI"
                             width="140"
                           />
                         </td>
@@ -569,7 +569,7 @@ function OrderPlacedEmailComponent({ order, storeLogo, storeName, storePrimaryCo
                   </table>
                   
                   <Text style={{ fontSize: '11px', color: '#999999', margin: '0 0 4px 0' }}>
-                    © {new Date().getFullYear()} Junooni · India's #1 Creator Merch Marketplace
+                    © {new Date().getFullYear()} JUNOONI · India's #1 Creator Merch Marketplace
                   </Text>
                   <Text style={{ fontSize: '10px', color: '#bbbbbb', margin: 0 }}>
                     <Link href="https://junooni.com/in/terms-condition" style={{ color: '#bbbbbb', textDecoration: 'none' }}>Terms</Link>

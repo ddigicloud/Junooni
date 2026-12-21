@@ -41,6 +41,7 @@ export default function ShippingForm({
 
   startTransition(async () => {
     await setShippingMethod({ cartId: cart.id, shippingMethodId: selected })
+    console.log("🚚 shipping_methods after update:", cart.shipping_methods)
     router.push(`/${handle}/checkout?step=payment`, { scroll: false })
   })
 }

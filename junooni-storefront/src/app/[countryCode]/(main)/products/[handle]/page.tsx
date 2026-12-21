@@ -125,7 +125,7 @@ const stripHtml = (html: string | null | undefined, fallback: string) =>
   html ? html.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim() || fallback : fallback
 
 const toMajorUnit = (amount: number | null | undefined) =>
-  amount != null ? amount / 100 : undefined
+  amount != null ? amount : undefined
 
 const priceValidUntil = () =>
   new Date(new Date().setFullYear(new Date().getFullYear() + 1))

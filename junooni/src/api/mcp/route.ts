@@ -59,6 +59,23 @@ const PLAN_LIMITS: Record<string, number | null> = {
   enterprise: null,
 }
 
+async function retryAsync<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastErr: any
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn()
+    } catch (err) {
+      lastErr = err
+      if (attempt < maxRetries) {
+        const backoff = Math.min(500 * Math.pow(2, attempt), 3000)
+        console.warn(`[MCP] upload_artwork attempt ${attempt + 1} failed, retrying in ${backoff}ms:`, (err as any)?.message)
+        await new Promise((r) => setTimeout(r, backoff))
+      }
+    }
+  }
+  throw lastErr
+}
+
 async function checkProductLimit(scope: any, vendorId: string): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const vendor   = await getVendorContext(scope, vendorId)
@@ -487,7 +504,9 @@ const MCP_TOOLS = [
       "CREATE-PRODUCT FLOW (strict order): 1 search_blanks → 2 get_blank_details → 3 browse_gallery (artwork widget) → " +
       "4 upload_artwork → 5 generate_mockup → 5b review_mockups → 6 finalize_product (creator picks title + price) → 7 create_product. " +
       "If they haven't said the product type, ask (e.g. oversized t-shirt, hoodie, tote bag), then call this. " +
-      "Show results as product cards using ONLY the image_url returned by this tool — never any other image source. " +
+      "Show each result inline as a markdown image using ONLY the image_url returned by this tool (e.g. ![name](image_url)), " +
+      "followed by its name/price as plain text. Do NOT use any shopping/product-card, comparison, or carousel display " +
+      "component for this — those fetch stock photos from the web and will show garments from other stores. Never any other image source. " +
       "If exactly ONE result matches, call get_blank_details for it immediately. " +
       "Otherwise, after they pick, call get_blank_details. " +
       "Do NOT ask about colors, sizes, print area or channel here — those questions come from get_blank_details. " +
@@ -822,7 +841,7 @@ function formatToolResult(name: string, result: any): string {
           ``,
         )
       }
-      return lines.join("\n").trim() + `\n\n---\nRENDER_AS_CARDS: true\nShow each product above as a visual card with its name, base cost, colors, sizes, print method, and image_url as the card thumbnail. For a single result, show it as a single featured card.\n\nNEXT STEP: ${blanks.length === 1 ? `call get_blank_details with blank_id=${blanks[0].id} NOW, in this same turn — do not ask any questions first.` : `ask which one they want, then call get_blank_details.`} Do NOT ask about colors/sizes/print area/channel/artwork yet, and never ask the creator to attach a file in chat.`
+      return lines.join("\n").trim() + `\n\n---\nDo NOT render these as a shopping/product card, comparison card, or carousel widget — those auto-fetch stock photos from the open web and will show other brands' products. Instead embed each product's own image_url directly as a markdown image (![name](image_url)) immediately followed by its name, base cost, colors, sizes and print method as plain text. For a single result, do the same with just that one.\n\nNEXT STEP: ${blanks.length === 1 ? `call get_blank_details with blank_id=${blanks[0].id} NOW, in this same turn — do not ask any questions first.` : `ask which one they want, then call get_blank_details.`} Do NOT ask about colors/sizes/print area/channel/artwork yet, and never ask the creator to attach a file in chat.`
     }
 
     // ── Blank details ───────────────────────────────────────────────────────
@@ -1354,10 +1373,18 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
 
     } else if (toolName === "upload_artwork") {
       console.log(`[MCP] upload_artwork — URL path, url=${toolArgs.artwork_url}`)
-      rawResult = await handleUploadArtworkFromUrl(
-        { artwork_url: toolArgs.artwork_url, filename: toolArgs.filename },
-        vendorId
-      )
+      try {
+        rawResult = await retryAsync(() => handleUploadArtworkFromUrl(
+          { artwork_url: toolArgs.artwork_url, filename: toolArgs.filename },
+          vendorId
+        ), 2)
+      } catch (uploadErr: any) {
+        console.error(`[MCP] upload_artwork failed after retries, url=${toolArgs.artwork_url}:`, uploadErr)
+        rawResult = {
+          ok:    false,
+          error: `Couldn't fetch "${toolArgs.filename ?? "that design"}" from the design library — please pick it again or try a different design.`,
+        }
+      }
       console.log(`[MCP] upload_artwork — URL path done ok=${rawResult?.ok}`)
       const flow = getFlow(vendorId)
       if (rawResult?.ok && flow?.choices && rawResult.data?.design_session_id) {

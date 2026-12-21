@@ -254,6 +254,31 @@ const EnhancedButton = ({
   </button>
 )
 
+// ─── Shared page shell (background identical to Login) ──────────────────────
+
+const Shell = ({ children }: { children: React.ReactNode }) => (
+  <div className="relative flex flex-col min-h-screen overflow-hidden">
+    {/* Mobile background */}
+    <div className="absolute inset-0 bg-gradient-to-br from-orange-50 via-white to-purple-50 md:hidden">
+      <div className="absolute top-0 left-0 w-64 h-64 -mt-32 -ml-32 bg-orange-200 rounded-full opacity-20 blur-3xl" />
+      <div className="absolute bottom-0 right-0 -mb-48 -mr-48 bg-purple-200 rounded-full w-96 h-96 opacity-20 blur-3xl" />
+    </div>
+
+    {/* Desktop banner — same as Login */}
+    <div
+      className="absolute inset-0 hidden bg-center bg-no-repeat bg-cover md:block"
+      style={{
+        backgroundImage: `linear-gradient(135deg, rgba(230, 81, 0, 0.15) 0%, rgba(245, 124, 0, 0.1) 100%), url(${loginbanner.src})`,
+      }}
+    />
+    <div className="absolute inset-0 hidden md:block bg-black/50" />
+
+    <div className="relative z-10 flex flex-col items-center justify-center flex-1 w-full px-4 py-6 md:px-0 md:py-0">
+      {children}
+    </div>
+  </div>
+)
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 const ResetPassword = () => {
@@ -342,28 +367,28 @@ const ResetPassword = () => {
   }
 
   // ── Shared page shell (background identical to Login) ──────────────────────
-  const Shell = ({ children }: { children: React.ReactNode }) => (
-    <div className="relative flex flex-col min-h-screen overflow-hidden">
-      {/* Mobile background */}
-      <div className="absolute inset-0 bg-gradient-to-br from-orange-50 via-white to-purple-50 md:hidden">
-        <div className="absolute top-0 left-0 w-64 h-64 -mt-32 -ml-32 bg-orange-200 rounded-full opacity-20 blur-3xl" />
-        <div className="absolute bottom-0 right-0 -mb-48 -mr-48 bg-purple-200 rounded-full w-96 h-96 opacity-20 blur-3xl" />
-      </div>
+  // const Shell = ({ children }: { children: React.ReactNode }) => (
+  //   <div className="relative flex flex-col min-h-screen overflow-hidden">
+  //     {/* Mobile background */}
+  //     <div className="absolute inset-0 bg-gradient-to-br from-orange-50 via-white to-purple-50 md:hidden">
+  //       <div className="absolute top-0 left-0 w-64 h-64 -mt-32 -ml-32 bg-orange-200 rounded-full opacity-20 blur-3xl" />
+  //       <div className="absolute bottom-0 right-0 -mb-48 -mr-48 bg-purple-200 rounded-full w-96 h-96 opacity-20 blur-3xl" />
+  //     </div>
 
-      {/* Desktop banner — same as Login */}
-      <div
-        className="absolute inset-0 hidden bg-center bg-no-repeat bg-cover md:block"
-        style={{
-          backgroundImage: `linear-gradient(135deg, rgba(230, 81, 0, 0.15) 0%, rgba(245, 124, 0, 0.1) 100%), url(${loginbanner.src})`,
-        }}
-      />
-      <div className="absolute inset-0 hidden md:block bg-black/50" />
+  //     {/* Desktop banner — same as Login */}
+  //     <div
+  //       className="absolute inset-0 hidden bg-center bg-no-repeat bg-cover md:block"
+  //       style={{
+  //         backgroundImage: `linear-gradient(135deg, rgba(230, 81, 0, 0.15) 0%, rgba(245, 124, 0, 0.1) 100%), url(${loginbanner.src})`,
+  //       }}
+  //     />
+  //     <div className="absolute inset-0 hidden md:block bg-black/50" />
 
-      <div className="relative z-10 flex flex-col items-center justify-center flex-1 w-full px-4 py-6 md:px-0 md:py-0">
-        {children}
-      </div>
-    </div>
-  )
+  //     <div className="relative z-10 flex flex-col items-center justify-center flex-1 w-full px-4 py-6 md:px-0 md:py-0">
+  //       {children}
+  //     </div>
+  //   </div>
+  // )
 
   // ── Invalid token state ────────────────────────────────────────────────────
   if (!isValid) {

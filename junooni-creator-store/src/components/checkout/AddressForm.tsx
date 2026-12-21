@@ -1,10 +1,13 @@
 "use client"
 
-import { useTransition, useCallback } from "react"
+import { useEffect, useTransition, useCallback, useState, useRef } from "react"
 import { useFormState } from "react-dom"
 import { useRouter, useSearchParams } from "next/navigation"
 import { setAddresses } from "@/lib/cart"
 import { Loader2, MapPin, CheckCircle2, ArrowRight } from "lucide-react"
+import { Country, State, type ICountry, type IState } from "country-state-city"
+import { postcodeValidator, postcodeValidatorExistsForCountry } from "postcode-validator"
+import { pinToState } from "india-pincode-finder"
 
 function getInputClass(isDark: boolean) {
   return isDark
@@ -14,11 +17,12 @@ function getInputClass(isDark: boolean) {
 
 function Field({
   label, name, type = "text", placeholder, required, defaultValue,
-  brandPrimary, isDark = false, minLength, pattern, title,
+  brandPrimary, isDark = false, minLength, maxLength, pattern, title, onBlur,
 }: {
   label: string; name: string; type?: string; placeholder?: string
   required?: boolean; defaultValue?: string; brandPrimary: string; isDark?: boolean
-  minLength?: number; pattern?: string; title?: string
+  minLength?: number; maxLength?: number; pattern?: string; title?: string
+  onBlur?: (e: React.FocusEvent<HTMLInputElement>) => void
 }) {
   return (
     <div>
@@ -33,9 +37,36 @@ function Field({
         defaultValue={defaultValue}
         className={getInputClass(isDark)}
         minLength={minLength}
+        maxLength={maxLength}
         pattern={pattern}
         title={title}
+        onBlur={onBlur}
       />
+    </div>
+  )
+}
+
+function Select({
+  label, name, required, defaultValue, value, brandPrimary, isDark = false, children, onChange,
+}: {
+  label: string; name: string; required?: boolean; defaultValue?: string; value?: string
+  brandPrimary: string; isDark?: boolean; children: React.ReactNode
+  onChange?: (e: React.ChangeEvent<HTMLSelectElement>) => void
+}) {
+  return (
+    <div>
+      <label className={`block text-xs font-semibold mb-1.5 uppercase tracking-wider ${isDark ? "text-white/50" : "text-gray-600"}`}>
+        {label} {required && <span style={{ color: brandPrimary }}>*</span>}
+      </label>
+      <select
+        name={name}
+        required={required}
+        {...(value !== undefined ? { value } : { defaultValue })}
+        onChange={onChange}
+        className={getInputClass(isDark)}
+      >
+        {children}
+      </select>
     </div>
   )
 }
@@ -50,7 +81,6 @@ export default function AddressForm({
   const searchParams = useSearchParams()
   const [isPending, startTransition] = useTransition()
 
-  // useActionState replaces deprecated useFormState
   const boundSetAddresses = useCallback(async (state: unknown, formData: FormData) => {
     const isPreview = new URLSearchParams(window.location.search).get("__preview") === "1"
 
@@ -64,8 +94,6 @@ export default function AddressForm({
       router.push(`/${handle}/checkout?step=delivery`, { scroll: false })
     }
     return err
-    // router intentionally omitted — Next.js router reference is stable
-    // but including it causes unnecessary re-creation of the action
   }, [handle]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [message, formAction] = useFormState(boundSetAddresses, null)
@@ -75,6 +103,81 @@ export default function AddressForm({
 
   const isEditing = searchParams.get("step") === "address"
   const showForm = !hasAddress || isEditing
+
+  const initialCountry = (addr?.country_code || "IN").toUpperCase()
+  const [countryCode, setCountryCode] = useState(initialCountry)
+  const userChangedCountry = useRef(false)
+  const countries = Country.getAllCountries()
+  const states = State.getStatesOfCountry(countryCode)
+  const hasStates = states.length > 0
+
+  const [province, setProvince] = useState(addr?.province ?? "")
+  const [pincodeError, setPincodeError] = useState<string | null>(null)
+
+  // Auto-detect country by IP, but only on a fresh checkout — never override
+  // a saved address or a country the user already picked themselves.
+  useEffect(() => {
+    if (addr?.country_code || userChangedCountry.current) return
+
+    fetch("/api/geo")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.country && !userChangedCountry.current) {
+          setCountryCode(data.country.toUpperCase())
+        }
+      })
+      .catch(() => {
+        // Silently keep default (IN) if detection fails
+      })
+  }, [addr?.country_code])
+
+  const handleCountryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    userChangedCountry.current = true
+    setCountryCode(e.target.value)
+    setProvince("")
+    setPincodeError(null)
+  }
+
+  const handleProvinceChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    setProvince(e.target.value)
+    setPincodeError(null)
+  }
+
+  const handlePincodeBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+  setPincodeError(null)
+  const pin = e.target.value.trim()
+  if (!pin) return
+
+  // 0. Basic India format check — surface this immediately instead of waiting for submit
+  if (countryCode === "IN" && !/^[1-9][0-9]{5}$/.test(pin)) {
+    setPincodeError("Enter a valid 6-digit Indian pincode (cannot start with 0).")
+    return
+  }
+
+  // 1. Format check against the SELECTED country (non-India)
+  if (countryCode !== "IN" && postcodeValidatorExistsForCountry(countryCode)) {
+    const formatOk = postcodeValidator(pin, countryCode)
+    if (!formatOk) {
+      const countryName = countries.find((c) => c.isoCode === countryCode)?.name ?? countryCode
+      setPincodeError(`This doesn't look like a valid postal code for ${countryName}. Please double-check it.`)
+      return
+    }
+  }
+
+  // 2. India-specific: verify the pincode actually exists, and matches the selected state
+  if (countryCode === "IN") {
+    const actualState = pinToState(Number(pin))
+
+    if (!actualState) {
+      setPincodeError("This doesn't look like a real Indian pincode. Please double-check it.")
+      return
+    }
+
+    if (province && actualState.toLowerCase() !== province.toLowerCase()) {
+      setPincodeError(`This pincode looks like it belongs to ${actualState}, not ${province}. Please double-check.`)
+    }
+  }
+}
 
   if (!showForm) {
     return (
@@ -176,13 +279,19 @@ export default function AddressForm({
             minLength={2} pattern="[A-Za-z\s\-']+" title="At least 2 letters" />
         </div>
 
-        {/* isDark now passed consistently to all fields */}
         <Field label="Email" name="email" type="email" placeholder="rahul@example.com" required
           brandPrimary={brandPrimary} defaultValue={cart?.email} isDark={isDark} />
 
         <Field label="Phone" name="phone" type="tel" placeholder="+91 98765 43210" required
           brandPrimary={brandPrimary} defaultValue={addr?.phone} isDark={isDark}
           pattern="[+]?[0-9\s\-]{8,15}" title="Valid phone number (8–15 digits)" />
+
+        <Select label="Country" name="country_code" required brandPrimary={brandPrimary} isDark={isDark}
+          value={countryCode} onChange={handleCountryChange}>
+          {countries.map((c: ICountry) => (
+            <option key={c.isoCode} value={c.isoCode}>{c.name}</option>
+          ))}
+        </Select>
 
         <Field label="Address" name="address_1" placeholder="House no, Street, Area" required
           brandPrimary={brandPrimary} defaultValue={addr?.address_1} isDark={isDark}
@@ -194,14 +303,40 @@ export default function AddressForm({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <Field label="City" name="city" placeholder="Mumbai" required
             brandPrimary={brandPrimary} defaultValue={addr?.city} isDark={isDark}
-            minLength={2} pattern="[A-Za-z\s\-]+" title="Valid city name" />
-          <Field label="State" name="province" placeholder="Maharashtra" required
-            brandPrimary={brandPrimary} defaultValue={addr?.province} isDark={isDark}
-            minLength={2} pattern="[A-Za-z\s]+" title="Valid state name" />
-          <Field label="Pincode" name="postal_code" placeholder="400001" required
-            brandPrimary={brandPrimary} defaultValue={addr?.postal_code} isDark={isDark}
-            pattern="[1-9][0-9]{5}" title="6-digit Indian pincode (no leading zero)" />
+            minLength={2} title="City name" />
+
+          {hasStates ? (
+            <Select label="State" name="province" required brandPrimary={brandPrimary} isDark={isDark}
+              defaultValue={addr?.province} key={countryCode} onChange={handleProvinceChange}>
+              <option value="">Select state</option>
+              {states.map((s: IState) => (
+                <option key={s.isoCode} value={s.name}>{s.name}</option>
+              ))}
+            </Select>
+          ) : (
+            <Field label="State / Province" name="province" placeholder="State / Province" required
+              brandPrimary={brandPrimary} defaultValue={addr?.province} isDark={isDark} minLength={2}
+              key={countryCode} onBlur={(e) => handleProvinceChange(e as any)} />
+          )}
+
+          <Field
+            label={countryCode === "IN" ? "Pincode" : "Postal code"}
+            name="postal_code"
+            placeholder={countryCode === "IN" ? "000000" : "Postal code"}
+            required
+            brandPrimary={brandPrimary}
+            defaultValue={addr?.postal_code}
+            isDark={isDark}
+            pattern={countryCode === "IN" ? "[1-9][0-9]{5}" : undefined}
+            maxLength={countryCode === "IN" ? 6 : 10}
+            title={countryCode === "IN" ? "6-digit Indian pincode (no leading zero)" : undefined}
+            onBlur={handlePincodeBlur}
+          />
         </div>
+
+        {pincodeError && (
+          <p className="text-xs text-amber-600 -mt-2">{pincodeError}</p>
+        )}
 
         <label className="flex items-center gap-3 py-1 cursor-pointer">
           <input

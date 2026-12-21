@@ -7,6 +7,7 @@ import { notFound } from "next/navigation"
 import type { Metadata } from "next"
 import { getStorefrontData } from "@/lib/api"
 import StoreRenderer from "./StoreRenderer"
+import JsonLd from "../../components/JsonLd"
 
 interface Props {
   params: { handle: string }
@@ -34,14 +35,22 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const data = await fetchStore(handle, token)
   if (!data) return { title: "Store not found" }
   const { vendor, store } = data
+
+  const canonicalUrl = `https://${handle}.junooni.com/`
+  const ogImage = store?.og_image ?? vendor.logo ?? "https://junooni.com/og-default.png"
+
   return {
     title: store?.seo_title ?? `${vendor.name} — Official Merch`,
     description: store?.seo_description ?? vendor.creator_bio
       ?? `Official merchandise store for ${vendor.name}`,
+    alternates: { canonical: canonicalUrl },
     openGraph: {
       title: store?.seo_title ?? `${vendor.name} — Official Merch`,
-      images: store?.og_image ? [{ url: store.og_image }]
-        : vendor.logo ? [{ url: vendor.logo }] : [],
+      description: store?.seo_description ?? vendor.creator_bio ?? `Official merchandise store for ${vendor.name}`,
+      url: canonicalUrl,
+      siteName: "JUNOONI",
+      type: "website",
+      images: [{ url: ogImage }],
     },
     robots: store?.status === "live" ? "index,follow" : "noindex",
     icons: store?.store_favicon ? {
@@ -125,14 +134,27 @@ export default async function CreatorStorePage({ params }: Props) {
     )
   }
 
+  const storeUrl = `https://${handle}.junooni.com/`
+  const storeSchema = {
+    "@context": "https://schema.org",
+    "@type": "OnlineStore",
+    name: vendor.name,
+    url: storeUrl,
+    ...(store?.store_logo || vendor.logo ? { logo: store?.store_logo ?? vendor.logo } : {}),
+    ...(vendor.creator_bio ? { description: vendor.creator_bio } : {}),
+  }
+
   return (
-    <StoreRenderer
-      vendor={vendor}
-      store={store}
-      products={products ?? []}
-      categories={categories ?? []}
-      collections={collections ?? []}
-      totalProducts={pagination?.total ?? (products ?? []).length}
-    />
+    <>
+      <JsonLd data={storeSchema} />
+      <StoreRenderer
+        vendor={vendor}
+        store={store}
+        products={products ?? []}
+        categories={categories ?? []}
+        collections={collections ?? []}
+        totalProducts={pagination?.total ?? (products ?? []).length}
+      />
+    </>
   )
 }

@@ -17,7 +17,7 @@ import Bestsellers from "@modules/home/components/BestSellers"
 import FeaturedProducts from "@modules/home/components/featured-products"
 
 export const metadata: Metadata = {
-  title: "Junooni | India's #1 Creator Merchandise Marketplace",
+  title: "JUNOONI | India's #1 Creator Merchandise Marketplace",
   description:
     "Shop exclusive merchandise from your favourite Indian creators, influencers & personalities. Discover unique apparel, accessories, prints & keepsakes. Authentic. Limited edition. Delivered across India.",
   alternates: {
@@ -25,11 +25,11 @@ export const metadata: Metadata = {
     canonical: "https://junooni.com/in",
   },
   openGraph: {
-    title: "Junooni | India's #1 Creator Merchandise Marketplace",
+    title: "JUNOONI | India's #1 Creator Merchandise Marketplace",
     description:
       "Shop exclusive merchandise from India's top creators & influencers. Authentic designs, quality products, direct creator support.",
     type: "website",
-    siteName: "Junooni",
+    siteName: "JUNOONI",
     url: "https://junooni.com/in",
     // ✅ FIX 2: OG image added — WhatsApp/Twitter previews now show a proper card
     images: [
@@ -37,14 +37,14 @@ export const metadata: Metadata = {
         url: "https://junooni.com/_next/static/media/header-banner.fee7e3c0.webp",
         width: 1200,
         height: 630,
-        alt: "Junooni — India's #1 Creator Merchandise Marketplace",
+        alt: "JUNOONI — India's #1 Creator Merchandise Marketplace",
       },
     ],
     locale: "en_IN",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Junooni | India's #1 Creator Merchandise Marketplace",
+    title: "JUNOONI | India's #1 Creator Merchandise Marketplace",
     description:
       "Shop exclusive merchandise from India's top creators & influencers.",
     // ✅ FIX 3: Twitter image added

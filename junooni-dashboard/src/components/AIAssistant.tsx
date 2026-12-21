@@ -1234,6 +1234,13 @@ export default function AIAssistant({ vendorId, vendorPlan: vendorPlanProp, tota
     markers.showAreaUpload      = undefined
   }
 
+  // Product just got created in this turn — override Gemini's unreliable
+  // narration text (sometimes still says "Creating your product...") with
+  // a deterministic success line, since the card already shows the details.
+  if (extra?.createdProduct) {
+    markers.clean = `Your product **${extra.createdProduct.title}** is ready! 🎉`
+  }
+
   
     const parsedActs = parseActions(markers.clean)
     const autoActs   = parsedActs.length > 0 ? parsedActs : detectRelevantActions(markers.clean)
@@ -1250,6 +1257,41 @@ export default function AIAssistant({ vendorId, vendorPlan: vendorPlanProp, tota
       showPositionPicker:  markers.showPositionPicker,
       ...extra,
     }
+
+    // Auto-resolve a color/size "picker" that only has one option each — nothing
+    // for the creator to actually choose, so skip straight to the next step.
+    if (baseMsg.showColorSizePicker &&
+        baseMsg.showColorSizePicker.colors.length === 1 &&
+        baseMsg.showColorSizePicker.sizes.length <= 1) {
+      const color = baseMsg.showColorSizePicker.colors[0]
+      const size  = baseMsg.showColorSizePicker.sizes[0]
+      productSessionRef.current.selectedColors = [{ name: color.name, hex: color.hex }]
+      productSessionRef.current.selectedSizes  = size ? [size.name] : []
+      baseMsg.showColorSizePicker = undefined
+      baseMsg.showColorPicker     = undefined
+      baseMsg.showSizePicker      = undefined
+
+      const areaFromConversation = extractAreaFromMessages(messages)
+      const tech         = productSessionRef.current.blankData?.printT?.[0]
+      const dynamicAreas = (tech?.custAreas ?? []).map((a: any) => a.areaName).filter(Boolean)
+      const resolvedArea = areaFromConversation || (dynamicAreas.length === 1 ? dynamicAreas[0] : null)
+
+      if (resolvedArea) {
+        productSessionRef.current.area = resolvedArea.toLowerCase()
+        baseMsg.showAreaUpload = { area: resolvedArea.toLowerCase(), areaIndex: 0, totalAreas: 1 }
+      } else {
+        baseMsg.showAreaPicker = { areas: dynamicAreas.length > 0 ? dynamicAreas : ["Front"] }
+      }
+    }
+
+    // Same idea for a single-option area picker
+    if (baseMsg.showAreaPicker && baseMsg.showAreaPicker.areas.length === 1 && !productSessionRef.current.area) {
+      const onlyArea = baseMsg.showAreaPicker.areas[0]
+      productSessionRef.current.area = onlyArea.toLowerCase()
+      baseMsg.showAreaPicker = undefined
+      baseMsg.showAreaUpload = { area: onlyArea.toLowerCase(), areaIndex: 0, totalAreas: 1 }
+    }
+
     const msgIndex  = Date.now()
     const fullText  = markers.clean
     // content is authoritative from the moment the message exists — sendToBackend reads
@@ -1271,7 +1313,8 @@ export default function AIAssistant({ vendorId, vendorPlan: vendorPlanProp, tota
   const sendToBackend = async (msgs: Message[], extra?: Record<string, any>) => {
   const token   = localStorage.getItem("vendorToken") ?? ""
   const session = productSessionRef.current
-  const { blankData: _bd, designBase64: _d64, designsByArea: _dba, priceBreakdown: _pb, ...sessionForBackend } = session
+  const { blankData: _bd, designBase64: _d64, designsByArea: _dba, ...sessionForBackend } = session
+  //const { blankData: _bd, designBase64: _d64, designsByArea: _dba, priceBreakdown: _pb, ...sessionForBackend } = session
 
   // Derive current stage so backend can tell Gemini not to re-run earlier steps
   const sessionStage =
@@ -1895,10 +1938,19 @@ export default function AIAssistant({ vendorId, vendorPlan: vendorPlanProp, tota
                             ? dynamicAreas
                             : ["Front"]  // fallback if blankData not loaded yet
 
-                          addAssistantMessage(
-                            `Great choices! Now, where do you want the design printed?`,
-                            { showAreaPicker: { areas: areasToShow } } as any
-                          )
+                          if (areasToShow.length === 1) {
+                            // Only one print area — skip the picker, go straight to upload
+                            session.area = areasToShow[0].toLowerCase()
+                            addAssistantMessage(
+                              `Great choices! Now upload your design for the **${areasToShow[0]}** area:`,
+                              { showAreaUpload: { area: areasToShow[0].toLowerCase(), areaIndex: 0, totalAreas: 1 } } as any
+                            )
+                          } else {
+                            addAssistantMessage(
+                              `Great choices! Now, where do you want the design printed?`,
+                              { showAreaPicker: { areas: areasToShow } } as any
+                            )
+                          }
                         }
                         // No backend call here. Colors and sizes already travel on every
                         // request inside productSession. This fire-and-forget message
@@ -2105,7 +2157,26 @@ export default function AIAssistant({ vendorId, vendorPlan: vendorPlanProp, tota
                           name: s.sizeName,
                         }))
 
-                        if (colors.length > 0 && sizes.length > 0) {
+                        if (colors.length === 1 && sizes.length <= 1) {
+                          // Only one color (and at most one size) — nothing to pick, auto-select and move on
+                          productSessionRef.current.selectedColors = [{ name: colors[0].name, hex: colors[0].hex }]
+                          productSessionRef.current.selectedSizes  = sizes.length === 1 ? [sizes[0].name] : []
+                          const dynamicAreas = (tech?.custAreas ?? []).map((a: any) => a.areaName).filter(Boolean)
+                          const areasToShow  = dynamicAreas.length > 0 ? dynamicAreas : ["Front"]
+                          const label = sizes.length === 1 ? `**${colors[0].name} / ${sizes[0].name}**` : `**${colors[0].name}**`
+                          if (areasToShow.length === 1) {
+                            productSessionRef.current.area = areasToShow[0].toLowerCase()
+                            addAssistantMessage(
+                              `Got it! Using **${techName}** with ${label}. Now upload your design for the **${areasToShow[0]}** area:`,
+                              { showAreaUpload: { area: areasToShow[0].toLowerCase(), areaIndex: 0, totalAreas: 1 } } as any
+                            )
+                          } else {
+                            addAssistantMessage(
+                              `Got it! Using **${techName}** with ${label}. Now, where do you want the design printed?`,
+                              { showAreaPicker: { areas: areasToShow } } as any
+                            )
+                          }
+                        } else if (colors.length > 0 && sizes.length > 0) {
                           addAssistantMessage(
                             `Got it! Using **${techName}** for printing. Now pick your colors and sizes.`,
                             { showColorSizePicker: { colors, sizes } }
@@ -2248,22 +2319,25 @@ export default function AIAssistant({ vendorId, vendorPlan: vendorPlanProp, tota
                     </div>
                   )}
 
-                  <div style={{
-                    padding:"10px 14px",
-                    borderRadius: msg.role==="user"?"18px 18px 4px 18px":"18px 18px 18px 4px",
-                    background: msg.role==="user"?"linear-gradient(135deg,#FF7A35,#E8621A)":"#fff",
-                    color: msg.role==="user"?"#fff":"#1a1a1a",
-                    fontSize:"13.5px", lineHeight:"1.6",
-                    boxShadow: msg.role==="user"?"0 2px 12px rgba(232,98,26,0.3)":"0 1px 4px rgba(0,0,0,0.08)",
-                    border: msg.role==="assistant"?"1px solid #f0f0f0":"none",
-                  }}>
-                    {renderMarkdown(
-                      msg.role === "assistant" && (msg as any)._shown != null
-                        ? msg.content.slice(0, (msg as any)._shown)
-                        : msg.content,
-                      msg.role === "user"
-                    )}
-                  </div>
+                  {(() => {
+                    const visibleText = msg.role === "assistant" && (msg as any)._shown != null
+                      ? msg.content.slice(0, (msg as any)._shown)
+                      : msg.content
+                    if (!visibleText || !visibleText.trim()) return null
+                    return (
+                      <div style={{
+                        padding:"10px 14px",
+                        borderRadius: msg.role==="user"?"18px 18px 4px 18px":"18px 18px 18px 4px",
+                        background: msg.role==="user"?"linear-gradient(135deg,#FF7A35,#E8621A)":"#fff",
+                        color: msg.role==="user"?"#fff":"#1a1a1a",
+                        fontSize:"13.5px", lineHeight:"1.6",
+                        boxShadow: msg.role==="user"?"0 2px 12px rgba(232,98,26,0.3)":"0 1px 4px rgba(0,0,0,0.08)",
+                        border: msg.role==="assistant"?"1px solid #f0f0f0":"none",
+                      }}>
+                        {renderMarkdown(visibleText, msg.role === "user")}
+                      </div>
+                    )
+                  })()}
 
                   {/* Suggestion chips */}
                   {msg.role==="assistant" && i===messages.length-1
@@ -2392,6 +2466,15 @@ export default function AIAssistant({ vendorId, vendorPlan: vendorPlanProp, tota
           await new Promise(resolve => setTimeout(resolve, 150))
 
           const slides: MockupSlide[] = []
+
+          // Carry the computed pricing through — same as generateClientMockups() does.
+          // Without this, calculatedPrice/priceBreakdown stay unset and the backend
+          // falls back to a default cost price instead of the real computed one.
+          const firstPricing = result.preGeneratedMockups.find(m => m.pricing)?.pricing
+          if (firstPricing) {
+            productSessionRef.current.calculatedPrice = firstPricing.suggestedSellingPrice
+            productSessionRef.current.priceBreakdown  = firstPricing
+          }
 
           console.log('[JUNI onSave] preGeneratedMockups:', {
             count: result.preGeneratedMockups?.length,

@@ -122,8 +122,22 @@ export const vendorOrderPlacedEmail = (props: unknown): React.ReactNode => {
           </div>
 
           {/* Footer */}
-          <div style={{ background: "#f9f9f9", borderTop: "1px solid #ebebeb", padding: "20px 40px", textAlign: "center" }}>
-            <p style={{ fontSize: "12px", color: "#aaa", margin: 0 }}>Junooni Marketplace · India</p>
+          <div style={{ background: "#f9f9f9", borderTop: "1px solid #ebebeb", padding: "24px 40px", textAlign: "center" }}>
+            <img
+              src="https://studio.junooni.com/assets/junooni_logo_brand_color-FiOJAWKM.png"
+              alt="JUNOONI"
+              width="110"
+              style={{
+                height: "auto",
+                maxWidth: "110px",
+                margin: "0 auto",
+                display: "inline-block",
+                fontFamily: "'Archivo Black', Arial, sans-serif",
+                fontSize: "16px",
+                letterSpacing: "-0.3px",
+                color: "#e65100",
+              }}
+            />
           </div>
         </div>
       </body>

@@ -608,6 +608,7 @@ export interface BlankProduct {
         dimensions?: {
           width?: number | null;
           height?: number | null;
+          weight?: number | null;
         };
         /**
          * Leave ON for standard sizes (S–XL). Turn OFF only for large sizes that your fulfillment partner does not offer in every color.
@@ -2413,6 +2414,7 @@ export interface BlankProductsSelect<T extends boolean = true> {
           | {
               width?: T;
               height?: T;
+              weight?: T;
             };
         availableInAllColors?: T;
         availableColors?:

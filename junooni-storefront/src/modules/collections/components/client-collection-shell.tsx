@@ -8,6 +8,7 @@ import RefinementList from "@modules/store/components/refinement-list"
 import SortWrapper from "@modules/store/components/refinement-list/sort-wrapper"
 import PaginatedProductsDisplay from "@modules/store/components/paginated-products-display"
 import LocalizedClientLink from "@modules/common/components/localized-client-link"
+import { useMobileFilter } from "@modules/store/components/mobile-filter-context"
 import { X } from "lucide-react"
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -312,11 +313,33 @@ export default function ClientCollectionShell({
     maxPrice: globalPriceRange.maxPrice,
   }
 
+   const { setFilterContent } = useMobileFilter()
+
+  useEffect(() => {
+    setFilterContent(
+      <RefinementList
+        sortBy={sortBy}
+        categories={categoriesData}
+        vendors={collectionVendors}
+        products={allProducts}
+        collections={collectionCollections}
+        availableColors={availableColors}
+        dynamicPriceRange={dynamicPriceRange}
+        selectedCategories={selectedCategories}
+        selectedVendors={selectedVendors}
+        selectedColors={selectedColors}
+        selectedCollections={[]}
+        isCollectionPage={true}
+        setQueryParams={setQueryParams}
+      />
+    )
+  }, [sortBy, allProducts, selectedCategories, selectedVendors, selectedColors, minPrice, maxPrice])
+
   return (
     <div className="flex flex-col px-0 py-0 small:py-6 small:px-6 small:flex-row small:items-start content-container">
 
       {/* Desktop sidebar */}
-      <div className="flex-shrink-0 hidden md:block">
+      <div className="flex-shrink-0 hidden md:block md:mt-16">
         <RefinementList
           sortBy={sortBy}
           categories={categoriesData}

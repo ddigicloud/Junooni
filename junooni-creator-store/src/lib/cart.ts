@@ -17,6 +17,15 @@ async function getIndiaRegion() {
   return india
 }
 
+// ADD THIS NEW FUNCTION RIGHT AFTER IT:
+async function getRegionForCountry(countryCode: string) {
+  const { regions } = await sdk.client.fetch<{ regions: any[] }>("/store/regions")
+  const region = regions.find((r: any) =>
+    r.countries?.some((c: any) => c.iso_2 === countryCode.toLowerCase())
+  )
+  return region ?? (await getIndiaRegion())
+}
+
 // ── All functions now require handle param ────────────────────────────────────
 
 export async function retrieveCart(handle: string, cartId?: string) {
@@ -124,12 +133,15 @@ export async function updateCart(handle: string, data: Record<string, any>) {
     })
 }
 
+// NEW — with this
 export async function setAddresses(
   handle: string,
   currentState: unknown,
   formData: FormData
 ): Promise<string | null> {
   try {
+    const countryCode = ((formData.get("country_code") as string) || "in").toLowerCase()
+
     const shippingAddress = {
       first_name:   formData.get("first_name") as string,
       last_name:    formData.get("last_name") as string,
@@ -138,12 +150,15 @@ export async function setAddresses(
       city:         formData.get("city") as string,
       province:     formData.get("province") as string,
       postal_code:  formData.get("postal_code") as string,
-      country_code: "in",
+      country_code: countryCode,
       phone:        formData.get("phone") as string,
     }
 
+    const region = await getRegionForCountry(countryCode)
+
     await updateCart(handle, {
       email:            formData.get("email"),
+      region_id:        region.id,
       shipping_address: shippingAddress,
       billing_address:  shippingAddress,
     })
@@ -172,16 +187,63 @@ export async function listCartShippingMethods(handle: string, cartId: string) {
   const authHeaders = await getAuthHeaders()
   const next = await getCacheOptions("fulfillment")
 
-  return sdk.client
-    .fetch<{ shipping_options: any[] }>("/store/shipping-options", {
-      method: "GET",
-      query: { cart_id: cartId },
-      headers: authHeaders,
-      next,
-      cache: "force-cache",
+  const [shippingOptions, cartItems] = await Promise.all([
+    sdk.client
+      .fetch<{ shipping_options: any[] }>("/store/shipping-options", {
+        method: "GET",
+        query: { cart_id: cartId },
+        headers: authHeaders,
+        next,
+        cache: "no-store",
+      })
+      .then(({ shipping_options }) => shipping_options)
+      .catch(() => []),
+    sdk.client
+      .fetch<{ cart: { items: any[] } }>(`/store/carts/${cartId}`, {
+        method: "GET",
+        query: { fields: "items.quantity,items.variant.weight" },
+        headers: authHeaders,
+        cache: "no-store",
+      })
+      .then(({ cart }) => cart.items ?? [])
+      .catch(() => []),
+  ])
+
+  const calculatedOptions = shippingOptions.filter(
+    (so) => so.price_type === "calculated"
+  )
+
+  if (calculatedOptions.length > 0) {
+    const calculatedResults = await Promise.all(
+      calculatedOptions.map((so) =>
+        sdk.client
+          .fetch<{ shipping_option: any }>(
+            `/store/shipping-options/${so.id}/calculate`,
+            {
+              method: "POST",
+              body: { cart_id: cartId },
+              headers: authHeaders,
+            }
+          )
+          .then(({ shipping_option }) => shipping_option)
+          .catch(() => null)
+      )
+    )
+
+    calculatedResults.forEach((calculated) => {
+      if (!calculated) return
+      const index = shippingOptions.findIndex((so) => so.id === calculated.id)
+      if (index !== -1) shippingOptions[index] = calculated
     })
-    .then(({ shipping_options }) => shipping_options)
-    .catch(() => [])
+  }
+
+  const hasWeightData = cartItems.some(
+    (item: any) => (item.variant?.weight ?? 0) > 0
+  )
+
+  return hasWeightData
+    ? shippingOptions.filter((so) => so.price_type === "calculated")
+    : shippingOptions
 }
 
 export async function listCartPaymentMethods(regionId: string) {

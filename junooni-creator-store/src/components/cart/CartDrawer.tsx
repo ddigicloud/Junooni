@@ -69,8 +69,12 @@ export default function CartDrawer({
     router.push(`/checkout?step=address`)
   }
 
-  const codFeeAmount = cart?.items?.find((i: any) => i.metadata?.is_cod_fee)?.unit_price ?? 0
-  const subtotal = (cart?.subtotal ?? 0) - codFeeAmount
+  // const codFeeAmount = cart?.items?.find((i: any) => i.metadata?.is_cod_fee)?.unit_price ?? 0
+  // const subtotal = (cart?.subtotal ?? 0) - codFeeAmount
+
+  const subtotal = (cart?.items ?? [])
+  .filter((i: any) => !i.metadata?.is_cod_fee)
+  .reduce((sum: number, i: any) => sum + (i.unit_price ?? 0) * (i.quantity ?? 1), 0)
 
   return (
     <AnimatePresence>

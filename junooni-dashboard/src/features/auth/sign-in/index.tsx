@@ -70,7 +70,7 @@ function GoogleSignInButton() {
         throw new Error('No redirect URL from Google auth')
       }
     } catch (err) {
-      console.error('Google sign-in error:', err)
+      //console.error('Google sign-in error:', err)
       localStorage.removeItem('googleAuthIntent')
       setLoading(false)
     }
@@ -171,9 +171,9 @@ export default function JunooniLogin() {
     if (!token) throw new Error('No token received from server');
 
     const tokenCheck = decodeTokenAndCheckActorId(token);
-    console.log('[sign-in] full token payload:', JSON.stringify(tokenCheck.payload, null, 2));
-    console.log('[sign-in] actor_id:', tokenCheck.payload?.actor_id);
-    console.log('[sign-in] app_metadata:', tokenCheck.payload?.app_metadata);
+    // console.log('[sign-in] full token payload:', JSON.stringify(tokenCheck.payload, null, 2));
+    // console.log('[sign-in] actor_id:', tokenCheck.payload?.actor_id);
+    // console.log('[sign-in] app_metadata:', tokenCheck.payload?.app_metadata);
 
     localStorage.setItem("vendorToken", token);
     localStorage.setItem("vendorTokenTimestamp", Date.now().toString());
@@ -188,12 +188,12 @@ export default function JunooniLogin() {
     }
 
     try {
-      console.log('[sign-in] calling /vendors/me with token...');
+      // console.log('[sign-in] calling /vendors/me with token...');
       const vendorRes = await axios.get(
         `${import.meta.env.VITE_MEDUSA_BACKEND_URL}/vendors/me`,
         { headers: { Authorization: `Bearer ${token}` } }
       );
-      console.log('[sign-in] /vendors/me response:', JSON.stringify(vendorRes.data, null, 2));
+      //console.log('[sign-in] /vendors/me response:', JSON.stringify(vendorRes.data, null, 2));
       const handle = vendorRes.data?.vendor?.handle;
 
       sessionStorage.setItem('navigationSource', 'sign-in');
@@ -205,7 +205,7 @@ export default function JunooniLogin() {
         setTimeout(() => navigate({ to: '/onboarding', search: { step: 'basic-info' } }), 1500);
       }
     } catch (vendorErr: any) {
-      console.error('[sign-in] /vendors/me error:', vendorErr.response?.status, vendorErr.response?.data);
+      //console.error('[sign-in] /vendors/me error:', vendorErr.response?.status, vendorErr.response?.data);
       if (vendorErr.response?.status === 404 || vendorErr.response?.status === 401) {
         // 404 = no vendor row exists yet
         // 401 = actor_id empty (signed up but never onboarded)

@@ -9,7 +9,7 @@ export default async function Footer() {
 
   return (
     <footer className="w-full text-white bg-black border-t border-gray-700">
-      <div className="container px-6 py-16 mx-auto">
+      <div className="px-6 py-16 mx-auto">
         <div className="w-full">
           {/* Help Center & Other Links */}
           <div className="grid grid-cols-1 gap-8 text-sm sm:grid-cols-2 md:grid-cols-5">
@@ -103,7 +103,13 @@ export default async function Footer() {
       {/* Footer Bottom */}
       <div className="flex-col px-4 py-4 text-sm text-gray-400 border-t border-gray-700 md:flex-row">
         <div className="flex justify-center mx-auto max-w-7xl">
-          <Text>© {new Date().getFullYear()} Junooni All rights reserved.</Text>
+          <Text>
+            © {new Date().getFullYear()}{" "}
+            <span style={{ fontFamily: "var(--font-archivo-black)", letterSpacing: "0.5px" }}>
+              JUNOONI
+            </span>{" "}
+            All rights reserved.
+          </Text>
         </div>
       </div>
     </footer>

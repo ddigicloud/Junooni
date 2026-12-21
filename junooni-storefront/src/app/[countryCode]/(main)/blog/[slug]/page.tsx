@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation"
 import Link from "next/link"
+import { Metadata } from "next"
 import Image from "next/image"
 
 type Post = {
@@ -73,6 +74,29 @@ async function getPost(slug: string): Promise<Post | null> {
   } catch (err) {
     console.error("[blog][getPost] threw:", err)
     return null
+  }
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params
+  const post = await getPost(slug)
+  if (!post) return { title: "Post Not Found" }
+
+  const canonicalUrl = `https://junooni.com/blog/${post.slug}`
+
+  return {
+    title: `${post.seo_title || post.title} | JUNOONI Blog`,
+    description: post.seo_description || post.excerpt || "",
+    alternates: { canonical: canonicalUrl },
+    openGraph: {
+      title: post.seo_title || post.title,
+      description: post.seo_description || post.excerpt || "",
+      url: canonicalUrl,
+      images: post.cover_image ? [{ url: post.cover_image }] : [],
+      type: "article",
+      publishedTime: post.published_at || undefined,
+      authors: [post.author_name || "JUNOONI Team"],
+    },
   }
 }
 

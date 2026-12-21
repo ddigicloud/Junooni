@@ -250,17 +250,17 @@ export default async function BlogLandingPage() {
   const fansPosts = allFansPosts.slice(0, 3)
   const creatorsPosts = allCreatorsPosts.slice(0, 3)
 
-  const featuredRaw = [...allFansPosts, ...allCreatorsPosts].filter((post) => post.is_featured)
+  const featuredRaw = [
+    ...allFansPosts.map((post) => ({ post, basePath: "/blog/fans" as const })),
+    ...allCreatorsPosts.map((post) => ({ post, basePath: "/blog/creators" as const })),
+  ].filter(({ post }) => post.is_featured)
 
   const featuredPosts: { post: Post; basePath: string; accentColor: "orange" | "orange" }[] =
-    featuredRaw.map((post) => {
-      const isCreator = post.audience === "creators"
-      return {
-        post,
-        basePath: isCreator ? "/blog/creators" : "/blog/fans",
-        accentColor: isCreator ? "orange" : "orange",
-      }
-    })
+    featuredRaw.map(({ post, basePath }) => ({
+      post,
+      basePath,
+      accentColor: "orange",
+    }))
 
   return (
     <main className="min-h-screen bg-white">

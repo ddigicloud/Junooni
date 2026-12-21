@@ -138,6 +138,45 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
   }
 }
 
+function extractFeatureLines(features: any): string[] {
+  if (!features) return []
+
+  // Back-compat: plain array (older blanks, if any)
+  if (Array.isArray(features)) {
+    return features
+      .map((f: any) => (typeof f === 'string' ? f : (f?.feature ?? f?.text ?? f?.detail ?? f?.value ?? '')))
+      .map((t: string) => t.trim())
+      .filter(Boolean)
+  }
+
+  // Lexical rich-text: { root: { children: [ { type: 'paragraph'|'list', children: [...] } ] } }
+  const rootChildren = features?.root?.children
+  if (!Array.isArray(rootChildren)) return []
+
+  const extractText = (node: any): string =>
+    (node.children ?? [])
+      .filter((c: any) => c.type === 'text')
+      .map((c: any) => c.text ?? '')
+      .join('')
+      .trim()
+
+  const lines: string[] = []
+  for (const node of rootChildren) {
+    if (node.type === 'paragraph') {
+      const text = extractText(node)
+      if (text) lines.push(text)
+    } else if (node.type === 'list' && Array.isArray(node.children)) {
+      for (const item of node.children) {
+        if (item.type === 'listitem') {
+          const text = extractText(item)
+          if (text) lines.push(text)
+        }
+      }
+    }
+  }
+  return lines
+}
+
 // ─── Query cleaning + relevance scoring ──────────────────────────────────────
 
 const COMMAND_WORDS = /\b(create|make|build|add|design|new|a|an|the|some|please|i|me|my|want|need|to|for|with|product|lets|let's)\b/g
@@ -1050,7 +1089,9 @@ export async function handleCreateProductFromChat(
       + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8)
 
     // ── Description ───────────────────────────────────────────────────────────
+    // Priority: explicit arg > blank's own CMS description > generic fallback
     const description = args.description?.trim() ||
+      (blank.description ? String(blank.description).trim() : "") ||
       `<p>${args.title} — custom ${blank.productType ?? "product"} from ${vendorName}.</p>`
 
     // ── Variants — same structure as create.tsx ───────────────────────────────
@@ -1068,13 +1109,24 @@ export async function handleCreateProductFromChat(
         const dateStr = new Date().toLocaleDateString("en-GB", { day:"2-digit", month:"2-digit", year:"2-digit" }).replace(/\//g, "")
         const sku = ["JUNI", color.name.toLowerCase().replace(/\s+/g, "-"), size.toLowerCase(), dateStr, Math.random().toString(36).slice(2, 8).toUpperCase()].join("-")
 
-        // cost_price = base blank cost + size ExtraCost (same as create.tsx)
-        let costPrice = baseCost
         const matchingSize = sizeOptions.find((s: any) => s.sizeName?.toLowerCase() === size.toLowerCase())
-        if (matchingSize?.ExtraCost) {
-          const extra = parseFloat(matchingSize.ExtraCost)
-          if (!isNaN(extra) && extra > 0) costPrice += extra
+
+        // JUNI chat path: the canvas already computed the full cost (printing + GST +
+        // blank + setup/tech fee + shipping) — just use it as-is, don't recompute.
+        // Only fall back to blank cost + size ExtraCost when there's no priceBreakdown
+        // at all (e.g. a flow that never went through the canvas).
+        let costPrice: number
+        if (priceBreakdown?.finalPrice > 0) {
+          costPrice = Number(priceBreakdown.finalPrice)
+        } else {
+          costPrice = baseCost
+          if (matchingSize?.ExtraCost) {
+            const extra = parseFloat(matchingSize.ExtraCost)
+            if (!isNaN(extra) && extra > 0) costPrice += extra
+          }
         }
+
+        console.log(`[create_product_from_chat] ${color.name}/${size} → costPrice=${costPrice} (source: ${priceBreakdown?.finalPrice > 0 ? 'canvas priceBreakdown' : 'blank cost fallback'})`)
 
         // manufacturer_sku = base + colorSku + sizeSku (same as create.tsx)
         const matchingColor = colorOptions.find((c: any) => c.colorName?.toLowerCase() === color.name.toLowerCase())
@@ -1458,20 +1510,8 @@ export async function handleCreateProductFromChat(
     if (blank.shortDescription) productMetadata.short_description = String(blank.shortDescription).trim()
     if (blank.storyBehindDesign) productMetadata.story_behind_design = String(blank.storyBehindDesign).trim()
 
-    // product_details: CMS array first, materials as fallback
-    const productDetails: string[] = []
-    if (Array.isArray(blank.features) && blank.features.length > 0) {
-      blank.features.forEach((f: any) => {
-        const text = typeof f === 'string' ? f : (f?.feature ?? f?.text ?? f?.detail ?? f?.value ?? "")
-        if (text.trim()) productDetails.push(text.trim())
-      })
-    }
-    if (productDetails.length === 0) {
-      if (blank?.materials?.primary)      productDetails.push(blank.materials.primary)
-      if (blank?.materials?.fabricWeight) productDetails.push(`${blank.materials.fabricWeight} GSM`)
-      if (blank?.materials?.construction) productDetails.push(blank.materials.construction)
-      if (blank?.materials?.efabType)     productDetails.push(blank.materials.efabType)
-    }
+    // product_details: CMS Features only (Lexical rich-text) — no materials fallback
+    const productDetails = extractFeatureLines(blank.features)
     if (productDetails.length > 0) {
       productMetadata.product_details = JSON.stringify(productDetails)
     }
@@ -2499,22 +2539,11 @@ export async function handleCreateProduct(
   if (blank.storyBehindDesign) productMetadata.story_behind_design = String(blank.storyBehindDesign).trim()
 
   // product_details: CMS array first, materials as fallback
-  const productDetails: string[] = []
-  if (Array.isArray(blank.productDetails) && blank.productDetails.length > 0) {
-    blank.productDetails.forEach((d: any) => {
-      const text = typeof d === 'string' ? d : (d?.detail ?? d?.text ?? d?.value ?? "")
-      if (text.trim()) productDetails.push(text.trim())
-    })
-  }
-  if (productDetails.length === 0) {
-    if (blank?.materials?.primary)      productDetails.push(blank.materials.primary)
-    if (blank?.materials?.fabricWeight) productDetails.push(`${blank.materials.fabricWeight} GSM`)
-    if (blank?.materials?.construction) productDetails.push(blank.materials.construction)
-    if (blank?.materials?.efabType)     productDetails.push(blank.materials.efabType)
-  }
-  if (productDetails.length > 0) {
-    productMetadata.product_details = JSON.stringify(productDetails)
-  }
+     // product_details: CMS Features only (Lexical rich-text) — no materials fallback
+    const productDetails = extractFeatureLines(blank.features)
+    if (productDetails.length > 0) {
+      productMetadata.product_details = JSON.stringify(productDetails)
+    }
 
   // care_instructions
   if (Array.isArray(blank.careInstructions) && blank.careInstructions.length > 0) {
@@ -2540,7 +2569,9 @@ export async function handleCreateProduct(
         products: [{
           title:          cleanTitle,
           handle,
-          description:    description ?? `<p>${cleanTitle} — custom ${blank.productType ?? "product"} from JUNOONI.</p>`,
+          description:    description
+            ?? (blank.description ? String(blank.description).trim() : null)
+            ?? `<p>${cleanTitle} — custom ${blank.productType ?? "product"} from JUNOONI.</p>`,
           status:         "draft",
           discountable:   true,
           origin_country: "IN",

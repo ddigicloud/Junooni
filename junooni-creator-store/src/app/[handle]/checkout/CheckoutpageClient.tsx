@@ -54,6 +54,7 @@ export default function CheckoutPageClient({
   console.log("🏪 store:", store)
   console.log("🏪 store.store_logo:", (store as any)?.store_logo)
   console.log("🏪 vendor.logo:", vendor?.logo)
+  console.log("🛒 cart:", JSON.stringify(cart, null, 2))
 
   const previewCart = previewProduct ? {
     ...MOCK_CART,
@@ -339,15 +340,15 @@ export default function CheckoutPageClient({
             <div className={`border-t ${isDark ? "border-white/10" : "border-gray-100"} pt-4 space-y-2.5`}>
               <div className={`flex justify-between text-sm ${isDark ? "text-white/50" : "text-gray-500"}`}>
                 <span>Subtotal</span>
-                <span>{formatPrice(activeCart.subtotal ?? 0)}</span>
+                <span>{formatPrice(activeCart.item_subtotal ?? 0)}</span>
               </div>
-              {(activeCart.shipping_total ?? 0) > 0 && (
+              {(activeCart.shipping_subtotal ?? 0) > 0 && (
                 <div className={`flex justify-between text-sm ${isDark ? "text-white/50" : "text-gray-500"}`}>
                   <span>Shipping</span>
-                  <span>{formatPrice(activeCart.shipping_total)}</span>
+                  <span>{formatPrice(activeCart.shipping_subtotal)}</span>
                 </div>
               )}
-              {(activeCart.shipping_total ?? 0) === 0 && shippingComplete && (
+              {(activeCart.shipping_subtotal ?? 0) === 0 && shippingComplete && (
                 <div className={`flex justify-between text-sm ${isDark ? "text-white/50" : "text-gray-500"}`}>
                   <span>Shipping</span>
                   <span className="font-medium text-green-600">Free</span>

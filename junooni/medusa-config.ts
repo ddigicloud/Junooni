@@ -160,6 +160,24 @@ module.exports = defineConfig({
       },
     },
 
+    // ─── Fulfillment (Manual + International calculated shipping) ──────────────
+    {
+      resolve: "@medusajs/medusa/fulfillment",
+      options: {  
+        providers: [
+          {
+            resolve: "@medusajs/medusa/fulfillment-manual",
+            id: "manual",
+          },
+          {
+            resolve: "./src/modules/international-shipping",
+            id: "international-shipping",
+          },
+          { resolve: "./src/modules/domestic-shipping", id: "domestic-shipping" },
+        ],
+      },
+    },
+
     // ─── Custom modules ────────────────────────────────────────────────────────
     { resolve: "./src/modules/marketplace" },
     { resolve: "./src/modules/otp" },

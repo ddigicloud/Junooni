@@ -215,7 +215,8 @@ const VendorList: React.FC<VendorListProps> = ({ vendorsList }) => {
         /* Dots rendered inside Swiper — must target .swiper-pagination inside the container */
         .vendor-swiper-container .swiper-pagination {
           bottom: 4px;
-          left: 0 !important;
+          left: 50% !important;
+          transform: translateX(-50%);
           width: 100% !important;
           text-align: center;
         }

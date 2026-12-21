@@ -55,13 +55,16 @@ export async function generateSinglePostMetadata(audience: string, slug: string)
   const post = await getPost(audience, slug)
   if (!post) return { title: "Post Not Found" }
 
+  const canonicalUrl = `https://junooni.com/blog/${post.slug}`
+
   return {
     title: `${post.seo_title || post.title} | JUNOONI Blog`,
     description: post.seo_description || post.excerpt || "",
+    alternates: { canonical: canonicalUrl },
     openGraph: {
       title: post.seo_title || post.title,
       description: post.seo_description || post.excerpt || "",
-      url: `https://junooni.com/blog/${audience}/${post.slug}`,
+      url: canonicalUrl,
       images: post.cover_image ? [{ url: post.cover_image }] : [],
       type: "article",
       publishedTime: post.published_at || undefined,
@@ -179,7 +182,7 @@ export default async function SinglePostPage({
           <p className="mb-3 text-sm font-semibold text-gray-700">Share this post</p>
           <div className="flex flex-wrap gap-3">
             {/* X (Twitter) */}
-            <a href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(post.title)}&url=${encodeURIComponent(`https://junooni.com/blog/${audience}/${post.slug}`)}`}
+            <a href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(post.title)}&url=${encodeURIComponent(`https://junooni.com/blog/${post.slug}`)}`}
               target="_blank" rel="noreferrer"
               className="inline-flex items-center px-4 py-2 text-xs text-white transition-colors bg-black rounded-full gap-x-2 hover:bg-gray-800">
               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -189,7 +192,7 @@ export default async function SinglePostPage({
             </a>
 
             {/* WhatsApp */}
-            <a href={`https://wa.me/?text=${encodeURIComponent(`${post.title} - https://junooni.com/blog/${audience}/${post.slug}`)}`}
+            <a href={`https://wa.me/?text=${encodeURIComponent(`${post.title} - https://junooni.com/blog/${post.slug}`)}`}
               target="_blank" rel="noreferrer"
               className="inline-flex items-center px-4 py-2 text-xs text-white transition-colors bg-green-500 rounded-full gap-x-2 hover:bg-green-600">
               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -199,7 +202,7 @@ export default async function SinglePostPage({
             </a>
 
             {/* Facebook */}
-            <a href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(`https://junooni.com/blog/${audience}/${post.slug}`)}`}
+            <a href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(`https://junooni.com/blog/${post.slug}`)}`}
               target="_blank" rel="noreferrer"
               className="inline-flex items-center px-4 py-2 text-xs text-white transition-colors bg-blue-600 rounded-full gap-x-2 hover:bg-blue-700">
               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -209,7 +212,7 @@ export default async function SinglePostPage({
             </a>
 
             {/* Copy Link */}
-            <CopyLinkButton url={`https://junooni.com/blog/${audience}/${post.slug}`} />
+            <CopyLinkButton url={`https://junooni.com/blog/${post.slug}`} />
           </div>
         </div>
       </article>
@@ -256,7 +259,7 @@ export default async function SinglePostPage({
           "@type": "BlogPosting",
           headline: post.title,
           description: post.seo_description || post.excerpt || "",
-          url: `https://junooni.com/blog/${audience}/${post.slug}`,
+          url: `https://junooni.com/blog/${post.slug}`,
           datePublished: post.published_at,
           author: { "@type": "Person", name: post.author_name || "JUNOONI Team" },
           publisher: { "@type": "Organization", name: "JUNOONI", url: "https://junooni.com" },

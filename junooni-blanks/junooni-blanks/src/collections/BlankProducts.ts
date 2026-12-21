@@ -718,6 +718,7 @@ export const BlankProducts: CollectionConfig = {
                   fields: [
                     { name: 'width', type: 'number' },
                     { name: 'height', type: 'number' },
+                    { name: 'weight', type: 'number' },
                   ],
                 },
 
