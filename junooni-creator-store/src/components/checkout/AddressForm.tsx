@@ -17,12 +17,13 @@ function getInputClass(isDark: boolean) {
 
 function Field({
   label, name, type = "text", placeholder, required, defaultValue,
-  brandPrimary, isDark = false, minLength, maxLength, pattern, title, onBlur,
+  brandPrimary, isDark = false, minLength, maxLength, pattern, title, onBlur, onChange,
 }: {
   label: string; name: string; type?: string; placeholder?: string
   required?: boolean; defaultValue?: string; brandPrimary: string; isDark?: boolean
   minLength?: number; maxLength?: number; pattern?: string; title?: string
   onBlur?: (e: React.FocusEvent<HTMLInputElement>) => void
+  onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void
 }) {
   return (
     <div>
@@ -41,6 +42,7 @@ function Field({
         pattern={pattern}
         title={title}
         onBlur={onBlur}
+        onChange={onChange}
       />
     </div>
   )
@@ -113,6 +115,7 @@ export default function AddressForm({
 
   const [province, setProvince] = useState(addr?.province ?? "")
   const [pincodeError, setPincodeError] = useState<string | null>(null)
+  const [pincodeChecked, setPincodeChecked] = useState(false)
 
   // Auto-detect country by IP, but only on a fresh checkout — never override
   // a saved address or a country the user already picked themselves.
@@ -136,48 +139,59 @@ export default function AddressForm({
     setCountryCode(e.target.value)
     setProvince("")
     setPincodeError(null)
+    setPincodeChecked(false)
   }
 
   const handleProvinceChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     setProvince(e.target.value)
     setPincodeError(null)
+    setPincodeChecked(false)
+  }
+
+  const handlePincodeChange = () => {
+    // user is editing the pincode again — require a fresh blur-check before Save unlocks
+    setPincodeChecked(false)
   }
 
   const handlePincodeBlur = (e: React.FocusEvent<HTMLInputElement>) => {
-  setPincodeError(null)
-  const pin = e.target.value.trim()
-  if (!pin) return
+    setPincodeError(null)
+    const pin = e.target.value.trim()
+    if (!pin) return
 
-  // 0. Basic India format check — surface this immediately instead of waiting for submit
-  if (countryCode === "IN" && !/^[1-9][0-9]{5}$/.test(pin)) {
-    setPincodeError("Enter a valid 6-digit Indian pincode (cannot start with 0).")
-    return
-  }
+    setPincodeChecked(true)
 
-  // 1. Format check against the SELECTED country (non-India)
-  if (countryCode !== "IN" && postcodeValidatorExistsForCountry(countryCode)) {
-    const formatOk = postcodeValidator(pin, countryCode)
-    if (!formatOk) {
-      const countryName = countries.find((c) => c.isoCode === countryCode)?.name ?? countryCode
-      setPincodeError(`This doesn't look like a valid postal code for ${countryName}. Please double-check it.`)
-      return
-    }
-  }
-
-  // 2. India-specific: verify the pincode actually exists, and matches the selected state
-  if (countryCode === "IN") {
-    const actualState = pinToState(Number(pin))
-
-    if (!actualState) {
-      setPincodeError("This doesn't look like a real Indian pincode. Please double-check it.")
+    // 0. Basic India format check — surface this immediately instead of waiting for submit
+    if (countryCode === "IN" && !/^[1-9][0-9]{5}$/.test(pin)) {
+      setPincodeError("Enter a valid 6-digit Indian pincode (cannot start with 0).")
       return
     }
 
-    if (province && actualState.toLowerCase() !== province.toLowerCase()) {
-      setPincodeError(`This pincode looks like it belongs to ${actualState}, not ${province}. Please double-check.`)
+    // 1. Format check against the SELECTED country (non-India)
+    if (countryCode !== "IN" && postcodeValidatorExistsForCountry(countryCode)) {
+      const formatOk = postcodeValidator(pin, countryCode)
+      if (!formatOk) {
+        const countryName = countries.find((c) => c.isoCode === countryCode)?.name ?? countryCode
+        setPincodeError(`This doesn't look like a valid postal code for ${countryName}. Please double-check it.`)
+        return
+      }
+    }
+
+    // 2. India-specific: verify the pincode actually exists, and matches the selected state
+    if (countryCode === "IN") {
+      const actualState = pinToState(Number(pin))
+
+      if (!actualState) {
+        setPincodeError("This doesn't look like a real Indian pincode. Please double-check it.")
+        return
+      }
+
+      if (province && actualState.toLowerCase() !== province.toLowerCase()) {
+        setPincodeError(`This pincode looks like it belongs to ${actualState}, not ${province}. Please double-check.`)
+      }
     }
   }
-}
+
+  const pincodeGateBlocked = countryCode === "IN" && (!pincodeChecked || !!pincodeError)
 
   if (!showForm) {
     return (
@@ -331,6 +345,7 @@ export default function AddressForm({
             maxLength={countryCode === "IN" ? 6 : 10}
             title={countryCode === "IN" ? "6-digit Indian pincode (no leading zero)" : undefined}
             onBlur={handlePincodeBlur}
+            onChange={handlePincodeChange}
           />
         </div>
 
@@ -359,7 +374,8 @@ export default function AddressForm({
 
         <button
           type="submit"
-          disabled={isPending}
+          disabled={isPending || pincodeGateBlocked}
+          title={pincodeGateBlocked ? "Please enter and confirm a valid pincode before continuing" : undefined}
           className="w-full flex items-center justify-center gap-2 py-3.5 font-semibold text-sm transition-all hover:opacity-90 disabled:opacity-60"
           style={{
             background: brandPrimary,

@@ -3210,7 +3210,6 @@ const onSubmit = async (values: ProductFormValues) => {
                         setDeletedImageIds([]);
 
                         // Save sales channel changes
-                        // Save sales channel changes
                         if (salesChannelsDirty && vendorSalesChannels.length > 0) {
                           try {
                             // STEP 1: Remove ALL vendor-accessible channels first
@@ -3223,14 +3222,21 @@ const onSubmit = async (values: ProductFormValues) => {
                             
                             console.log('🔄 Removed all vendor channels:', removeResults);
 
-                            // STEP 2: Add only the selected channels
-                            // Sequential to avoid race conditions
-                            for (const sc of selectedSalesChannels) {
+                            // STEP 2: Add back ALL selected channels in ONE call.
+                            // assignProductSalesChannels REPLACES the product's channel
+                            // list with whatever array you pass — it does not append.
+                            // Calling it once per channel (old code) meant each call
+                            // wiped out the previous one, so only the last channel in
+                            // the loop ever stuck. Sending the full array at once is
+                            // what actually persists every selected channel.
+                            if (selectedSalesChannels.length > 0) {
                               await assignProductSalesChannels({ 
                                 productId: id, 
-                                salesChannelIds: [sc] 
+                                salesChannelIds: selectedSalesChannels 
                               });
-                              console.log('✅ Added channel:', sc);
+                              console.log('✅ Added channels:', selectedSalesChannels);
+                            } else {
+                              console.warn('⚠️ No sales channels selected — skipping assign');
                             }
 
                             setSalesChannelsDirty(false);

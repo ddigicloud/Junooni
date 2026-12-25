@@ -1,13 +1,60 @@
-export default function NotFound() {
+import { headers } from "next/headers"
+
+const BACKEND_URL = process.env.NEXT_PUBLIC_MEDUSA_BACKEND_URL ?? "http://localhost:9000"
+
+async function getBrand(handle: string) {
+  if (!handle) {
+    console.log(`[not-found] no handle from x-handle header — skipping brand fetch`)
+    return null
+  }
+  const url = `${BACKEND_URL}/storefront/${handle}?shell=true`
+  console.log(`[not-found] fetching ${url}`)
+  try {
+    const res = await fetch(url, {
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(8000),
+    })
+    console.log(`[not-found] response status=${res.status}`)
+    if (!res.ok) return null
+    const data = await res.json()
+    console.log(`[not-found] data.vendor=${!!data?.vendor} data.store=${!!data?.store}`)
+    if (!data?.store || !data?.vendor) return null
+    return { vendor: data.vendor, store: data.store }
+  } catch (e) {
+    console.log(`[not-found] fetch threw:`, e)
+    return null
+  }
+}
+
+export default async function NotFound() {
+  const handle = headers().get("x-handle") ?? ""
+  console.log(`[not-found] x-handle header="${handle}"`)
+
+  const brand = await getBrand(handle)
+
+  const vendor = brand?.vendor
+  const store = brand?.store
+
+  const primary = store?.primary_color ?? "#e65100"
+  const brandName = vendor?.name ?? "Junooni"
+  const logo = store?.store_logo ?? vendor?.logo ?? null
+  const storeUrl = handle ? `https://${handle}.junooni.com` : "https://junooni.com"
+
+  console.log(`[not-found] resolved brandName="${brandName}" primary="${primary}" logo=${logo ? "yes" : "no"}`)
+
   return (
     <>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@400;500;600&display=swap');
 
-        :root {
-          --orange: #e65100;
-          --orange-light: #ff6d00;
-          --orange-muted: #fff3e0;
+        .nf-root {
+          --orange: ${primary};
+          --orange-light: color-mix(in srgb, var(--orange) 85%, white);
+          --orange-muted: color-mix(in srgb, var(--orange) 10%, white);
+          --orange-border: color-mix(in srgb, var(--orange) 35%, white);
+          --orange-shadow: color-mix(in srgb, var(--orange) 30%, transparent);
+          --orange-shadow-hover: color-mix(in srgb, var(--orange) 40%, transparent);
           --ink: #1a1209;
           --muted: #7a6f62;
           --surface: #fffdf9;
@@ -29,7 +76,6 @@ export default function NotFound() {
           overflow: hidden;
         }
 
-        /* Decorative background rings */
         .nf-root::before {
           content: '';
           position: absolute;
@@ -74,7 +120,7 @@ export default function NotFound() {
           align-items: center;
           gap: 6px;
           background: var(--orange-muted);
-          border: 1px solid #ffd0a0;
+          border: 1px solid var(--orange-border);
           color: var(--orange);
           font-size: 0.7rem;
           font-weight: 600;
@@ -106,10 +152,17 @@ export default function NotFound() {
           height: 100%;
           border-radius: 50%;
           background: var(--orange-muted);
-          border: 1.5px solid #ffd0a0;
+          border: 1.5px solid var(--orange-border);
           display: flex;
           align-items: center;
           justify-content: center;
+          overflow: hidden;
+        }
+
+        .nf-icon-bg img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
         }
 
         .nf-icon-bg svg {
@@ -118,12 +171,11 @@ export default function NotFound() {
           color: var(--orange);
         }
 
-        /* Orbiting dot */
         .nf-orbit {
           position: absolute;
           inset: -8px;
           border-radius: 50%;
-          border: 1.5px dashed #ffd0a0;
+          border: 1.5px dashed var(--orange-border);
           animation: spin 8s linear infinite;
         }
         .nf-orbit::after {
@@ -159,21 +211,6 @@ export default function NotFound() {
           margin-bottom: 0.5rem;
         }
 
-        .nf-handle {
-          display: inline-block;
-          font-size: 0.8125rem;
-          font-weight: 500;
-          color: var(--muted);
-          background: #f5f2ec;
-          border: 1px solid var(--border);
-          border-radius: 6px;
-          padding: 4px 10px;
-          margin-top: 0.5rem;
-          margin-bottom: 2rem;
-          font-family: 'DM Mono', monospace;
-          word-break: break-all;
-        }
-
         .nf-divider {
           width: 40px;
           height: 1px;
@@ -194,13 +231,13 @@ export default function NotFound() {
           font-weight: 600;
           text-decoration: none;
           transition: background 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
-          box-shadow: 0 4px 14px rgba(230, 81, 0, 0.3);
+          box-shadow: 0 4px 14px var(--orange-shadow);
         }
 
         .nf-cta:hover {
           background: var(--orange-light);
           transform: translateY(-1px);
-          box-shadow: 0 6px 20px rgba(230, 81, 0, 0.4);
+          box-shadow: 0 6px 20px var(--orange-shadow-hover);
         }
 
         .nf-cta:active {
@@ -242,25 +279,29 @@ export default function NotFound() {
           <div className="nf-icon-wrap">
             <div className="nf-orbit" />
             <div className="nf-icon-bg">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                <line x1="11" y1="8" x2="11" y2="14" />
-                <line x1="8" y1="11" x2="14" y2="11" />
-              </svg>
+              {logo ? (
+                <img src={logo} alt={brandName} />
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  <line x1="11" y1="8" x2="11" y2="14" />
+                  <line x1="8" y1="11" x2="14" y2="11" />
+                </svg>
+              )}
             </div>
           </div>
 
           <h1 className="nf-title">Page not found</h1>
 
           <p className="nf-desc">
-            This page doesn't exist or the link may be incorrect. Double-check the URL or head back to Junooni.
+            This page doesn't exist or the link may be incorrect. Double-check the URL or head back to {brandName}.
           </p>
 
           <div className="nf-divider" />
 
-          <a href="https://junooni.com" className="nf-cta">
-            Go to Junooni
+          <a href={storeUrl} className="nf-cta">
+            Go to {brandName}
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <line x1="5" y1="12" x2="19" y2="12" />
               <polyline points="12 5 19 12 12 19" />
@@ -268,12 +309,12 @@ export default function NotFound() {
           </a>
 
           <p className="nf-footer">
-            Are you a creator?{" "}
+            Are you the creator?{" "}
             <a href="https://studio.junooni.com/">Open your store →</a>
           </p>
 
         </div>
       </div>
     </>
-  );
+  )
 }

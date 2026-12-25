@@ -59,6 +59,17 @@ export async function middleware(req: NextRequest) {
     handle = hostname.replace(/\.localhost$/, "")
   }
 
+  // ── Dev: path-based on bare localhost, e.g. localhost:3001/junocreator2/nmb ──
+  else if (hostname === "localhost" || hostname === "127.0.0.1") {
+    const seg = pathname.split("/").filter(Boolean)[0]
+    console.log(`[middleware-localhost-path] hostname=${hostname} pathname=${pathname} seg=${seg}`)
+    if (seg) {
+      const requestHeaders = new Headers(req.headers)
+      requestHeaders.set("x-handle", seg)
+      return NextResponse.next({ request: { headers: requestHeaders } })
+    }
+  }
+
   // ── Custom domain: sunozara.store ─────────────────────────────────────────
   else if (
     hostname !== "localhost" &&
@@ -98,7 +109,12 @@ if (isJunooniSubdomain && pathname.startsWith("/checkout")) {
       })
     }
     url.pathname = pathname === "/" ? `/${handle}` : `/${handle}${pathname}`
-    const res = NextResponse.rewrite(url)
+
+    const requestHeaders = new Headers(req.headers)
+    requestHeaders.set("x-handle", handle)
+    if (url.searchParams.get("__preview") === "1") requestHeaders.set("x-vendor-preview", "1")
+
+    const res = NextResponse.rewrite(url, { request: { headers: requestHeaders } })
     res.headers.set("x-handle", handle)
     res.headers.set("Access-Control-Allow-Origin", origin)
     res.headers.set("Access-Control-Allow-Credentials", "true")
@@ -125,9 +141,14 @@ if (isJunooniSubdomain && pathname.startsWith("/checkout")) {
 
   url.pathname = internalPath
 
-  const res = NextResponse.rewrite(url)
-  res.headers.set("x-handle", handle)
+  const requestHeaders = new Headers(req.headers)
+  requestHeaders.set("x-handle", handle)
+  if (url.searchParams.get("__preview") === "1") {
+    requestHeaders.set("x-vendor-preview", "1")
+  }
 
+  const res = NextResponse.rewrite(url, { request: { headers: requestHeaders } })
+  res.headers.set("x-handle", handle)
   if (url.searchParams.get("__preview") === "1") {
     res.headers.set("x-vendor-preview", "1")
   }

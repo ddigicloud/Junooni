@@ -118,6 +118,38 @@ const FIELD_EXPLANATIONS = {
   creator_category: "The category that best describes your creative work to help buyers find you."
 };
 
+// Strips a pasted full URL down to just the handle (e.g. "https://www.instagram.com/nextposts" -> "nextposts")
+const extractHandleFromUrl = (value: string, domains: string[]): string => {
+  let v = value.trim();
+  v = v.replace(/^https?:\/\//i, '');   // strip protocol
+  v = v.replace(/^www\./i, '');          // strip www.
+
+  for (const domain of domains) {
+    const pattern = new RegExp(`^${domain.replace(/\./g, '\\.')}\\/`, 'i');
+    if (pattern.test(v)) {
+      v = v.replace(pattern, '');
+      break;
+    }
+  }
+
+  // drop any trailing path segments, query string, or fragment
+  return v.split(/[?#]/)[0].split('/')[0];
+};
+
+const handleSocialChange = (
+  field: 'instagram' | 'youtube' | 'xtwitter' | 'facebook',
+  rawValue: string,
+  updateVendorData: (field: string, value: string) => void
+) => {
+  const domainMap: Record<string, string[]> = {
+    instagram: ['instagram.com'],
+    youtube: ['youtube.com', 'youtu.be'],
+    xtwitter: ['twitter.com', 'x.com'],
+    facebook: ['facebook.com', 'fb.com'],
+  };
+  updateVendorData(field, extractHandleFromUrl(rawValue, domainMap[field]));
+};
+
 // Junooni brand colors (same as in onboarding)
 const BRAND = {
   primary: "#e65100",
@@ -1796,7 +1828,7 @@ const openChatwoot = () => {
                                   <input
                                     type="text"
                                     value={vendorData.vendor.instagram || ''}
-                                    onChange={(e) => updateVendorData('instagram', e.target.value)}
+                                    onChange={(e) => handleSocialChange('instagram', e.target.value, updateVendorData)}
                                     className="flex-grow px-3 py-2 border border-gray-300 rounded-r-md focus:outline-none focus:ring-2"
                                     style={{ focusRing: BRAND.primary }}
                                     placeholder="yourbrand"
@@ -1813,7 +1845,7 @@ const openChatwoot = () => {
                                   <input
                                     type="text"
                                     value={vendorData.vendor.youtube || ''}
-                                    onChange={(e) => updateVendorData('youtube', e.target.value)}
+                                    onChange={(e) => handleSocialChange('youtube', e.target.value, updateVendorData)}
                                     className="flex-grow px-3 py-2 border border-gray-300 rounded-r-md focus:outline-none"
                                     placeholder="@yourchannel"
                                   />
@@ -1829,7 +1861,7 @@ const openChatwoot = () => {
                                   <input
                                     type="text"
                                     value={vendorData.vendor.xtwitter || ''}
-                                    onChange={(e) => updateVendorData('xtwitter', e.target.value)}
+                                    onChange={(e) => handleSocialChange('xtwitter', e.target.value, updateVendorData)}
                                     className="flex-grow px-3 py-2 border border-gray-300 rounded-r-md focus:outline-none"
                                     placeholder="@yourhandle"
                                   />
@@ -1845,7 +1877,7 @@ const openChatwoot = () => {
                                   <input
                                     type="text"
                                     value={vendorData.vendor.facebook || ''}
-                                    onChange={(e) => updateVendorData('facebook', e.target.value)}
+                                    onChange={(e) => handleSocialChange('facebook', e.target.value, updateVendorData)}
                                     className="flex-grow px-3 py-2 border border-gray-300 rounded-r-md focus:outline-none"
                                     placeholder="@yourhandle"
                                   />

@@ -7,6 +7,8 @@ import {
 } from "@/lib/cookies"
 import { revalidateTag } from "next/cache"
 import { redirect } from "next/navigation"
+import { pinToState } from "india-pincode-finder"
+import { postcodeValidator, postcodeValidatorExistsForCountry } from "postcode-validator"
 
 async function getIndiaRegion() {
   const { regions } = await sdk.client.fetch<{ regions: any[] }>("/store/regions")
@@ -141,6 +143,31 @@ export async function setAddresses(
 ): Promise<string | null> {
   try {
     const countryCode = ((formData.get("country_code") as string) || "in").toLowerCase()
+    const postalCode = ((formData.get("postal_code") as string) || "").trim()
+    const province = ((formData.get("province") as string) || "").trim()
+
+    // Server-side pincode/postal-code validation — this runs no matter what
+    // the client sent, so stale or bypassed form state can never slip through.
+    if (countryCode === "in") {
+      if (!/^[1-9][0-9]{5}$/.test(postalCode)) {
+        return "Enter a valid 6-digit Indian pincode (cannot start with 0)."
+      }
+
+      const actualState = pinToState(Number(postalCode))
+
+      if (!actualState) {
+        return "This doesn't look like a real Indian pincode. Please double-check it."
+      }
+
+      if (province && actualState.toLowerCase() !== province.toLowerCase()) {
+        return `This pincode belongs to ${actualState}, not ${province}. Please correct your address.`
+      }
+    } else if (postcodeValidatorExistsForCountry(countryCode.toUpperCase())) {
+      const formatOk = postcodeValidator(postalCode, countryCode.toUpperCase())
+      if (!formatOk) {
+        return `This doesn't look like a valid postal code for the selected country. Please double-check it.`
+      }
+    }
 
     const shippingAddress = {
       first_name:   formData.get("first_name") as string,
@@ -148,8 +175,8 @@ export async function setAddresses(
       address_1:    formData.get("address_1") as string,
       address_2:    (formData.get("address_2") as string) || "",
       city:         formData.get("city") as string,
-      province:     formData.get("province") as string,
-      postal_code:  formData.get("postal_code") as string,
+      province:     province,
+      postal_code:  postalCode,
       country_code: countryCode,
       phone:        formData.get("phone") as string,
     }
